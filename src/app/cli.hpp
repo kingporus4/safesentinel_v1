@@ -53,8 +53,13 @@ int run_validate_config(const std::filesystem::path& path, std::ostream& out);
 
 // Executes --simulate-video: decodes the recorded file through the isolated
 // media child, samples it at the target rates with FrameSampler and prints a
-// JSON summary to `out`. Returns kExitOk or kExitStartupFailed.
+// JSON summary to `out`. When `config_path` exists, the Phase 2 vision
+// pipeline (model, motion gate, tracker, privacy masks, zones) runs on the
+// sampled analysis frames; otherwise the summary covers decoding + sampling
+// only. Returns kExitOk, kExitConfigInvalid or kExitStartupFailed.
 int run_simulate_video(const std::filesystem::path& video_path, std::ostream& out,
-                       double analysis_fps = 3.0, double evidence_fps = 5.0);
+                       double analysis_fps = 3.0, double evidence_fps = 5.0,
+                       const std::filesystem::path& config_path = {},
+                       const std::filesystem::path& data_dir = {});
 
 }  // namespace sentinel::app

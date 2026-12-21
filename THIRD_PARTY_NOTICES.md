@@ -57,6 +57,26 @@ system `libsodium` development package.
 - See `docs/adr/ADR-001-media-isolation.md` for the process boundary and
   `docs/adr/ADR-002-clip-codec-licensing.md` for the codec licensing boundary.
 
+## Phase 2 vision components
+
+| Component | Version | License | Copyright / notice | License text |
+|---|---|---|---|---|
+| ONNX Runtime (CPU execution provider, prebuilt shared library) | 1.32.0 | MIT | Copyright (c) Microsoft Corporation; the archive ships `ThirdPartyNotices.txt` | `licenses/onnxruntime.txt`, `licenses/onnxruntime_ThirdPartyNotices.txt` |
+
+- ONNX Runtime is fetched from the pinned official release archives:
+  Windows `onnxruntime-win-x64-1.32.0.zip` (SHA-256
+  `aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127`) and
+  Linux `onnxruntime-linux-x64-1.32.0.tgz` (SHA-256
+  `bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503`).
+  The CPU execution provider is the only provider linked; the GPU/provider
+  bridge libraries in the Windows archive are not part of the runtime set.
+- The Windows `onnxruntime.dll` links dynamically against the Microsoft Visual
+  C++ runtime (`VCRUNTIME140*.dll`, `MSVCP140*.dll`). Packaging must include
+  the redistributable or guarantee it is installed on the target machine.
+  Linux must ship `libonnxruntime.so.1.32.0` (SONAME `libonnxruntime.so.1`).
+- Model weights remain covered by the "Models and datasets" section below
+  (D-FINE Nano, Apache-2.0); the model file is SHA-256 verified before load.
+
 ## Models and datasets
 
 | Component | Version / revision | License | Obligation |
@@ -72,15 +92,14 @@ are exported or fetched and verified against `models/manifest.json`.
 
 | Component | License | Obligation / notes |
 |---|---|---|
-| ONNX Runtime (CPU) | MIT | Copyright notice in distribution. Phase 2. |
 | OpenH264 | BSD-2-Clause (binary distribution terms and H.264 patent licensing require legal review) | Primary H.264 clip encoder candidate behind `ClipEncoder`; pending legal clearance. See `docs/adr/ADR-002-clip-codec-licensing.md`. Phase 4. |
 | cpp-httplib | MIT | Copyright notice in distribution. Phase 5. |
 | Timezone data / date library | MIT | Copyright notice; document tzdb update process. Phase 3. |
 
-Note: OpenCV imgproc/imgcodecs and FFmpeg's muxing/encoding side are part of
-the Phase 1 pinned build inputs but are not yet exercised by evidence or clip
-code (Phases 2-4). The FFmpeg libav headers are included by
-`sentinel-media-child` only.
+Note: OpenCV `core` and `imgproc` are used by the Phase 2 vision pipeline
+(`cv::Mat`, resize/color/morphology), while `imgcodecs` and FFmpeg's
+muxing/encoding side remain reserved for evidence and clip code (Phases 4).
+The FFmpeg libav headers are included by `sentinel-media-child` only.
 
 ## Excluded components
 
@@ -99,3 +118,6 @@ code (Phases 2-4). The FFmpeg libav headers are included by
 4. Confirm the shipped Windows FFmpeg DLL set is exactly the five libav/
    libswscale/libswresample DLLs and that the FFmpeg source offer points at
    the pinned BtbN build revision.
+5. Ship `onnxruntime.dll` together with the Microsoft Visual C++ runtime
+   (`VCRUNTIME140*.dll`, `MSVCP140*.dll`) or an installer prerequisite /
+   redistributable package; ship `libonnxruntime.so.1.32.0` on Linux.

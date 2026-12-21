@@ -99,6 +99,10 @@ target_compile_definitions(app_runtime_test PRIVATE
   SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
 )
 add_dependencies(app_runtime_test sentinel-media-child)
+sentinel_add_unit_test(app_vision_config_test
+  SOURCES unit/app/vision_config_test.cpp
+  LIBRARIES sentinel::app
+)
 sentinel_add_unit_test(app_simulate_video_test
   SOURCES unit/app/simulate_video_test.cpp
   LIBRARIES sentinel::app
@@ -118,6 +122,49 @@ sentinel_add_unit_test(media_foundation_test
     unit/media/frame_sampler_test.cpp
     unit/media/test_video_source_test.cpp
   LIBRARIES sentinel::media
+)
+
+sentinel_add_unit_test(vision_preprocess_test
+  SOURCES unit/vision/preprocess_test.cpp
+  LIBRARIES sentinel::vision
+)
+sentinel_add_unit_test(vision_model_adapters_test
+  SOURCES unit/vision/model_adapters_test.cpp
+  LIBRARIES sentinel::vision
+)
+sentinel_add_unit_test(vision_onnx_backend_test
+  SOURCES unit/vision/onnx_backend_test.cpp
+  LIBRARIES sentinel::vision
+)
+
+sentinel_add_unit_test(geom_polygon_test
+  SOURCES unit/geom/polygon_test.cpp
+  LIBRARIES sentinel::geom
+)
+sentinel_add_unit_test(vision_privacy_mask_test
+  SOURCES unit/vision/privacy_mask_test.cpp
+  LIBRARIES sentinel::vision
+)
+sentinel_add_unit_test(vision_motion_gate_test
+  SOURCES unit/vision/motion_gate_test.cpp
+  LIBRARIES sentinel::vision
+)
+sentinel_add_unit_test(vision_inference_test
+  SOURCES unit/vision/inference_test.cpp
+  LIBRARIES sentinel::vision
+)
+
+sentinel_add_unit_test(track_kalman_test
+  SOURCES unit/track/kalman_test.cpp
+  LIBRARIES sentinel::track
+)
+sentinel_add_unit_test(track_hungarian_test
+  SOURCES unit/track/hungarian_test.cpp
+  LIBRARIES sentinel::track
+)
+sentinel_add_unit_test(track_tracker_test
+  SOURCES unit/track/tracker_test.cpp
+  LIBRARIES sentinel::track
 )
 
 # Test-only helper executable standing in for the media child in supervisor tests.
@@ -159,6 +206,17 @@ set_target_properties(sentinel-rig-probe PROPERTIES OUTPUT_NAME "sentinel-rig-pr
 target_link_libraries(sentinel-rig-probe PRIVATE sentinel::media)
 sentinel_apply_strict_warnings(sentinel-rig-probe)
 sentinel_apply_sanitizers(sentinel-rig-probe)
+
+# Phase 2 reference vision benchmark harness (manual, not run in CI).
+add_executable(sentinel-vision-bench tools/vision_bench.cpp)
+set_target_properties(sentinel-vision-bench PROPERTIES OUTPUT_NAME "sentinel-vision-bench")
+target_link_libraries(sentinel-vision-bench PRIVATE sentinel::vision)
+target_compile_definitions(sentinel-vision-bench PRIVATE SENTINEL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(WIN32)
+  target_link_libraries(sentinel-vision-bench PRIVATE psapi)
+endif()
+sentinel_apply_strict_warnings(sentinel-vision-bench)
+sentinel_apply_sanitizers(sentinel-vision-bench)
 
 # RTSP rig integration tests: skipped unless the rig environment variables
 # SENTINEL_RTSP_TEST_URL / SENTINEL_RTSP_BAD_AUTH_URL are set.

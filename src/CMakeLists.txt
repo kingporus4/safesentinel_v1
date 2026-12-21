@@ -31,6 +31,24 @@ sentinel_apply_strict_warnings(sentinel_core)
 sentinel_apply_sanitizers(sentinel_core)
 
 # ---------------------------------------------------------------------------
+# sentinel_track: Kalman filter, Hungarian assignment and the multi-object
+# tracker with kinematics and zone dwell (Phase 2)
+# ---------------------------------------------------------------------------
+add_library(sentinel_track STATIC
+  track/kalman.cpp
+  track/hungarian.cpp
+  track/tracker.cpp
+)
+add_library(sentinel::track ALIAS sentinel_track)
+target_link_libraries(sentinel_track
+  PUBLIC
+    sentinel::core
+    sentinel::geom
+)
+sentinel_apply_strict_warnings(sentinel_track)
+sentinel_apply_sanitizers(sentinel_track)
+
+# ---------------------------------------------------------------------------
 # sentinel_media_protocol: pipe wire protocol shared by the supervisor and
 # the isolated media child (no OpenCV or core dependency)
 # ---------------------------------------------------------------------------
@@ -63,6 +81,48 @@ target_link_libraries(sentinel_media
 )
 sentinel_apply_strict_warnings(sentinel_media)
 sentinel_apply_sanitizers(sentinel_media)
+
+# ---------------------------------------------------------------------------
+# sentinel_geom: geometric primitives (Phase 2 minimal subset: polygon tests
+# and rasterization; expanded in Phase 3)
+# ---------------------------------------------------------------------------
+add_library(sentinel_geom STATIC
+  geom/polygon.cpp
+)
+add_library(sentinel::geom ALIAS sentinel_geom)
+target_include_directories(sentinel_geom PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sentinel_geom
+  PUBLIC
+    opencv_core
+    opencv_imgproc
+)
+sentinel_apply_strict_warnings(sentinel_geom)
+sentinel_apply_sanitizers(sentinel_geom)
+
+# ---------------------------------------------------------------------------
+# sentinel_vision: preprocessing, model adapters, ONNX Runtime backend,
+# motion gate, privacy masks and the shared inference scheduler (Phase 2)
+# ---------------------------------------------------------------------------
+add_library(sentinel_vision STATIC
+  vision/preprocess.cpp
+  vision/model_adapters.cpp
+  vision/detector_model.cpp
+  vision/onnx_runtime_backend.cpp
+  vision/privacy_mask.cpp
+  vision/motion_gate.cpp
+  vision/inference.cpp
+)
+add_library(sentinel::vision ALIAS sentinel_vision)
+target_link_libraries(sentinel_vision
+  PUBLIC
+    sentinel::core
+    sentinel::geom
+    onnxruntime
+    opencv_core
+    opencv_imgproc
+)
+sentinel_apply_strict_warnings(sentinel_vision)
+sentinel_apply_sanitizers(sentinel_vision)
 
 # ---------------------------------------------------------------------------
 # sentinel-media-child: isolated FFmpeg libav decode child (ADR-001)
@@ -116,6 +176,7 @@ add_library(sentinel_app STATIC
   app/runtime_config.cpp
   app/simulate_video.cpp
   app/stream_health.cpp
+  app/vision_config.cpp
 )
 add_library(sentinel::app ALIAS sentinel_app)
 target_link_libraries(sentinel_app
@@ -123,6 +184,8 @@ target_link_libraries(sentinel_app
     sentinel::core
     sentinel::media
     sentinel::store
+    sentinel::track
+    sentinel::vision
 )
 sentinel_apply_strict_warnings(sentinel_app)
 sentinel_apply_sanitizers(sentinel_app)

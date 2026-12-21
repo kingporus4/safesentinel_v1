@@ -40,7 +40,8 @@ int main(int argc, char** argv) {
       case sentinel::app::Command::validate_config:
         return sentinel::app::run_validate_config(options.config_to_validate, std::cout);
       case sentinel::app::Command::simulate_video:
-        return sentinel::app::run_simulate_video(options.video_path, std::cout);
+        return sentinel::app::run_simulate_video(options.video_path, std::cout, 3.0, 5.0,
+                                                 options.config_path, options.data_dir);
       case sentinel::app::Command::run: {
         sentinel::app::install_stop_handlers();
         sentinel::app::RuntimeOptions runtime_options;

@@ -334,6 +334,54 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# ONNX Runtime 1.32.0 (MIT), CPU execution provider, prebuilt shared library.
+#
+# Windows: official onnxruntime-win-x64 archive (include/, lib/onnxruntime.dll
+# and lib/onnxruntime.lib; the MSVC import library also links from MinGW-w64).
+# Linux: official onnxruntime-linux-x64 archive (include/ and lib/libonnxruntime.so*).
+# Target: onnxruntime
+# ---------------------------------------------------------------------------
+if(WIN32)
+  FetchContent_Declare(onnxruntime_prebuilt
+    URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip
+    URL_HASH SHA256=aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(onnxruntime_prebuilt)
+  # FetchContent strips the archive's single top-level directory, so include/
+  # and lib/ sit directly in the fetched source directory.
+  add_library(onnxruntime SHARED IMPORTED GLOBAL)
+  set_target_properties(onnxruntime PROPERTIES
+    IMPORTED_IMPLIB "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime.lib"
+    IMPORTED_LOCATION "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime.dll"
+    INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_prebuilt_SOURCE_DIR}/include"
+    SYSTEM TRUE
+  )
+  # Put the ONNX Runtime runtime next to every executable output.
+  add_custom_target(sentinel_onnxruntime_runtime ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime.dll"
+      "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+    COMMENT "Copying ONNX Runtime runtime DLL"
+    VERBATIM
+  )
+else()
+  FetchContent_Declare(onnxruntime_prebuilt
+    URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz
+    URL_HASH SHA256=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(onnxruntime_prebuilt)
+  add_library(onnxruntime SHARED IMPORTED GLOBAL)
+  set_target_properties(onnxruntime PROPERTIES
+    IMPORTED_LOCATION "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.so"
+    INTERFACE_INCLUDE_DIRECTORIES "${onnxruntime_prebuilt_SOURCE_DIR}/include"
+    SYSTEM TRUE
+  )
+endif()
+
+# ---------------------------------------------------------------------------
 # GoogleTest 1.17.0 (tests only, never shipped)
 # ---------------------------------------------------------------------------
 if(SENTINEL_BUILD_TESTS)

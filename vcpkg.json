@@ -12,6 +12,7 @@
     "sqlite3",
     "opencv",
     "ffmpeg",
+    "onnxruntime",
     "gtest"
   ]
 }

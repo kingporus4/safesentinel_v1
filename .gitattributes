@@ -7,6 +7,8 @@
 *.jpeg binary
 *.mp4 binary
 *.onnx binary
+*.i64 binary
+*.f32 binary
 *.pth binary
 *.dll binary
 *.lib binary
