@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Safe Sentinel</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand"><span class="brand-dot"></span> Safe Sentinel</div>
+      <div id="setup-panel" class="hidden">
+        <h1>Welcome — set up Safe Sentinel</h1>
+        <p class="muted">Create the administrator account. Enter the first-run setup token printed in the server console.</p>
+        <form id="setup-form" autocomplete="off">
+          <label>Setup token
+            <input id="setup-token" name="token" required>
+          </label>
+          <label>Admin username
+            <input id="setup-username" name="username" value="admin" autocomplete="username" required>
+          </label>
+          <label>Password (at least 10 characters)
+            <input id="setup-password" name="password" type="password" autocomplete="new-password" minlength="10" required>
+          </label>
+          <label>Confirm password
+            <input id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="10" required>
+          </label>
+          <label>Site name (optional)
+            <input id="setup-site" name="site_name" placeholder="e.g. North Logistics Yard">
+          </label>
+          <label>Time zone (optional)
+            <input id="setup-timezone" name="timezone" placeholder="e.g. Asia/Kolkata">
+          </label>
+          <div id="setup-error" class="form-error hidden"></div>
+          <button type="submit" class="btn primary wide">Create administrator</button>
+        </form>
+      </div>
+      <div id="login-panel" class="hidden">
+        <h1>Sign in</h1>
+        <form id="login-form">
+          <label>Username
+            <input id="login-username" name="username" autocomplete="username" required>
+          </label>
+          <label>Password
+            <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <div id="login-error" class="form-error hidden"></div>
+          <button type="submit" class="btn primary wide">Sign in</button>
+        </form>
+        <p class="muted small">Operators (guards) go straight to the Guard Co-Pilot view.</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-dot"></span> Safe Sentinel</div>
+      <nav id="nav"></nav>
+      <div class="sidebar-footer">
+        <div id="user-badge" class="user-badge"></div>
+        <button id="logout-btn" class="btn ghost small" type="button">Sign out</button>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <h1 id="page-title">Dashboard</h1>
+        <div class="topbar-actions">
+          <span id="site-title" class="muted"></span>
+          <span id="config-version" class="pill hidden"></span>
+        </div>
+      </header>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="/admin.js"></script>
+  <script src="/admin-config.js"></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Safe Sentinel — Guard Assistant</title>
+  <link rel="stylesheet" href="/guard.css">
+</head>
+<body>
+  <header class="guard-header">
+    <div class="guard-brand">
+      <span class="brand-dot"></span>
+      <div>
+        <div class="brand-name">Safe Sentinel</div>
+        <div class="brand-sub">Security Assistant</div>
+      </div>
+    </div>
+    <div id="header-status" class="guard-status">
+      <span class="status-dot"></span>
+      <span id="header-status-text">Connecting…</span>
+    </div>
+    <div class="guard-header-right">
+      <span id="site-name" class="site-name"></span>
+      <span id="clock" class="clock"></span>
+      <button id="sound-button" class="ghost-btn" type="button">Enable sound</button>
+      <button id="handover-button" class="ghost-btn" type="button">End shift / Handover</button>
+      <button id="guard-logout" class="ghost-btn" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main class="guard-main">
+    <section id="notices" class="notices"></section>
+
+    <section id="all-clear" class="all-clear hidden">
+      <div class="clear-icon" aria-hidden="true">✓</div>
+      <h1>All Clear</h1>
+      <p id="clear-watching" class="clear-line">Watching cameras</p>
+      <p id="clear-shift" class="clear-line muted"></p>
+    </section>
+
+    <section id="alert-view" class="alert-view hidden">
+      <div class="alert-meta">
+        <span id="alert-queue" class="queue-label"></span>
+        <span id="alert-time" class="muted"></span>
+      </div>
+      <div class="alert-card">
+        <div class="alert-text">
+          <span id="alert-severity" class="severity-pill"></span>
+          <h1 id="alert-title"></h1>
+          <p id="alert-subtitle" class="alert-subtitle"></p>
+          <details id="alert-why-box" class="why-box">
+            <summary>Why this alert?</summary>
+            <p id="alert-why"></p>
+          </details>
+        </div>
+        <div class="alert-media">
+          <img id="alert-snapshot" class="alert-snapshot hidden" alt="Event snapshot">
+          <div id="alert-snapshot-missing" class="media-missing hidden">Snapshot unavailable</div>
+          <video id="alert-video" class="alert-video hidden" muted playsinline controls></video>
+          <div id="clip-pending" class="clip-pending hidden">Clip ready in a few seconds…</div>
+          <div id="video-controls" class="video-controls hidden">
+            <button id="video-replay" class="ghost-btn" type="button">Replay clip</button>
+            <button id="video-mute" class="ghost-btn" type="button">Unmute</button>
+          </div>
+        </div>
+        <div class="alert-actions">
+          <button id="action-checked" class="big-btn checked" type="button">Checked / Handled</button>
+          <button id="action-authorized" class="big-btn authorized" type="button">Authorized / Ignore</button>
+        </div>
+        <div id="authorize-panel" class="authorize-panel hidden">
+          <p class="authorize-title">Why is this okay?</p>
+          <div id="reason-presets" class="reason-presets"></div>
+          <label class="authorize-note-label">Note (optional)
+            <input id="authorize-note" maxlength="300" placeholder="Add a short note for the record">
+          </label>
+          <div class="btn-row">
+            <button id="authorize-confirm" class="btn-confirm" type="button">Confirm — Authorized</button>
+            <button id="authorize-cancel" class="ghost-btn" type="button">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <p class="guard-help muted">Press <strong>A</strong> to mark as checked. Actions are saved to the shift record.</p>
+    </section>
+
+    <section id="guard-message" class="guard-message hidden"></section>
+  </main>
+
+  <div id="handover-modal" class="modal-backdrop hidden">
+    <div class="handover-card">
+      <h2>Shift Handover Summary</h2>
+      <pre id="handover-text" class="handover-text"></pre>
+      <div class="btn-row">
+        <button id="handover-copy" class="btn-confirm" type="button">Copy as text</button>
+        <button id="handover-print" class="ghost-btn" type="button">Print</button>
+        <button id="handover-close" class="ghost-btn" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="guard-toast" class="guard-toast hidden"></div>
+  <script src="/guard.js"></script>
+</body>
+</html>

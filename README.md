@@ -9,7 +9,7 @@ passively in read-only mode, and puts visual evidence behind every alert
 The locked design baseline is
 [`SYSTEM_ARCHITECTURE_AND_PLAN.md`](SYSTEM_ARCHITECTURE_AND_PLAN.md) (v1.2).
 
-## Status: Phase 4 - Event Store, Evidence, Alerts
+## Status: Phase 5 - Embedded Server, Auth, Config Lifecycle, Web UI
 
 Implemented and covered by tests:
 
@@ -192,21 +192,108 @@ Implemented and covered by tests:
     confirmation writes the snapshot and opens the clip session, clip-ready
     callbacks and event closes enqueue outbox rows, the dispatcher runs in the
     background, and startup recovery runs before cameras start.
+- Embedded server, authentication and configuration lifecycle (Phase 5):
+  - `sentinel::api` HTTP server (cpp-httplib v0.72.0, hash-pinned, in-process):
+    static web root + HTML entry pages, JSON error model
+    (`{"ok":false,"error":{code,message}}`), security headers (CSP, nosniff,
+    frame deny, referrer/permissions policy, `Cache-Control: no-store` for API),
+    default 2 MiB request body limit (413 JSON before handlers), JSON-only body
+    enforcement (415 for `text/plain` forms), structured access logging.
+  - Authentication/RBAC (`AuthService` + `AuthRepo`): first-run bootstrap token
+    printed to the console (or `SAFE_SENTINEL_SETUP_TOKEN`) gating
+    `POST /api/setup`, Argon2id password hashing with policy (>= 10 chars,
+    common-password block list), 256-bit session tokens stored as SHA-256
+    hashes in `sessions` with HttpOnly + SameSite=Strict cookies, 8 h idle /
+    24 h absolute expiry, max 10 sessions per user (oldest revoked),
+    constant-time CSRF tokens bound to the session (`X-CSRF-Token`, double
+    submit cookie), 5-failure username+IP lockout for 5 minutes, account
+    lockout/session revocation on password change, RBAC roles
+    `admin`/`operator`/`viewer`, user management APIs and `audit_log` records
+    for auth/user/config/evidence actions.
+  - Encrypted secret store (`core::SecretStore`, `secrets.enc`): AES-256-GCM
+    per-secret nonce, master key from `SAFE_SENTINEL_MASTER_KEY` (64 hex or
+    base64) or a generated `secrets.key` (0600 best effort); referenced env
+    names resolve process environment -> `secrets.enc`.
+  - Configuration lifecycle (`ConfigService` + `ConfigRepo`): saved draft
+    (`configs/draft.json`), schema + semantic + runtime validation with
+    `{path, code, message}` error lists, atomic `POST /api/config/apply` that
+    increments `config_version`, writes the site config, redacted
+    `configs/active.json`, unredacted `configs/history/v<N>.json` rollback
+    snapshots and redacted `config_history` rows, rollback as a new version,
+    import/export (redacted), JSON schema download, and secret-marker
+    restoration so redacted configs round-trip without leaking or losing
+    literal secrets.
+  - Hot reload (`Runtime::apply_config`): validates and stages models/services
+    before touching running state; reconfigures camera runners in place when
+    only zones/rules/pipeline settings changed (no media restart), restarts
+    only cameras whose stream fields changed, starts/stops runners for
+    added/removed cameras, reconfigures evidence camera contexts (keeping
+    unchanged ring buffers) and alert channels/bindings/schedules, and prunes
+    unused inference services.
+  - REST and media endpoints (Section 18.2): health/readiness, setup/login/
+    logout/me/password, users CRUD, config draft/validate/apply/history/
+    rollback/export/import/schema, cameras list + RTSP/video connection test +
+    snapshot capture through the isolated media child, low-FPS annotated
+    `preview.jpg` via `PreviewHub` (rendered only while viewed), events
+    filter/pagination/stats/detail, operator feedback and Guard ack, ID-locked
+    id-based snapshot serving and clip streaming with HTTP Range (206) for
+    `<video>` seeking, Guard Co-Pilot overview (plain-language cards, notices,
+    guard_ui) and shift handover summary with overnight shift windows, alert
+    outbox/test-send/manual-retry, baseline coverage/reset placeholders, system
+    health/metrics/log tail/version, redacted diagnostics ZIP and online
+    SQLite backup (store-only ZIP) with restore dry-run validation.
+  - Vanilla HTML5/CSS/JS Web UI (`web/`, no build step, no external assets,
+    CSP `script-src 'self'`):
+    - Admin console (`index.html` + `admin.js` + `admin-config.js`): setup
+      wizard, login, dashboard (camera health, unreviewed counts, 7-day event
+      bars, outbox), camera monitor with connection test/snapshot, live
+      annotated preview polling, events feed + detail with snapshot/clip/video
+      playback and verdicts, users, system (health, logs, metrics, config
+      history + rollback, import/export, backup/restore dry-run, diagnostics),
+      version/licenses, and configuration editors sharing one draft/validate/
+      apply/discard toolbar: cameras & streams, interactive canvas for zones,
+      privacy masks and direction arrows (aspect-ratio letterbox aware,
+      drag/right-click vertex editing, undo), rule template builder (type
+      presets, classes, zones, schedule, channels, params/persistence/cooldown),
+      schedules editor, alert channels + outbox, advanced raw JSON.
+    - Guard Co-Pilot (`guard.html` + `guard.js` + `guard.css`, default landing
+      for the operator role): calm green "All Clear — Watching N cameras"
+      idle screen, plain-English alert cards ("Person near Loading Bay 2
+      (2:44 AM)" with "Why this alert?" sentence; no track ids/z-scores/model
+      names), gentle Web Audio chime (requires "Enable sound"), muted
+      auto-play clip preview (configurable seconds) with snapshot fallback and
+      "Clip ready in a few seconds" in-place update, big one-tap
+      "Checked / Handled" and "Authorized / Ignore" actions with reason
+      presets + note (keyboard shortcut A), amber plain-language notices, and
+      an "End shift / Handover" summary with copy/print.
+  - CLI/runtime wiring: `run` enables the HTTP UI (`--bind`, `--port`, env
+    `SAFE_SENTINEL_BIND_ADDR` / `SAFE_SENTINEL_PORT`), prints the first-run
+    setup token to the console, resolves the web root relative to the
+    executable or working directory, and stops HTTP before camera/evidence
+    shutdown.
 
 Not yet implemented:
 
-- Phase 5: embedded HTTP API/Web UI. `--diagnostics` still exits with code 3.
 - Phase 6 baseline layer: statistical accumulators feeding the R8
   `baseline_anomaly` evaluator are not wired yet (the engine accepts synthetic
-  `BaselineEvaluation` inputs and the evaluator is unit-tested).
+  `BaselineEvaluation` inputs and the evaluator is unit-tested; the baseline
+  coverage/reset APIs are placeholders).
+- Built-in HTTPS listener (`--tls-cert`/`--tls-key`): the pinned cpp-httplib
+  target is compiled without a TLS backend; serve the LAN HTTP UI behind a TLS
+  reverse proxy if encryption in transit is required (TLS support and
+  self-signed setup tracked for Phase 7/8).
+- `--diagnostics` CLI command still prints a banner and exits `3`
+  (the same redacted diagnostics ZIP is downloadable from
+  `GET /api/system/diagnostics` in the admin console).
 - Phase 2/3 gate leftovers: T1-like mini-PC benchmark and tuning, 24 h
   real-footage threshold review, rule-state persistence across process
   restarts (crashed active events are closed by Phase 4 startup recovery;
   in-flight rule state is not resumed).
-- Phase 4 manual gates: codec playback matrix (Chrome/Edge/Firefox HTML5
-  video, VLC, Windows Media Player) and clean-VM walking-skeleton install;
-  local CI runs the simulated end-to-end path (camera -> rule -> snapshot ->
-  clip -> signed mock webhook, including recovery across restart).
+- Phase 4/5 manual gates: codec playback matrix (Chrome/Edge/Firefox HTML5
+  video, VLC, Windows Media Player), clean-VM walking-skeleton install, and an
+  automated browser smoke test (Playwright-style; manual verification of the
+  Guard and Admin console flows against simulated video is recommended).
+  Local CI covers the same flows at API level plus static UI asset checks.
 - Phase 1 packaging smoke (Windows MSI / Linux `.deb` prototypes and service
   install on clean VMs).
 
@@ -242,7 +329,7 @@ Linux (CI):
 
 ```bash
 sudo apt-get install -y libsodium-dev ninja-build ffmpeg \
-  libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
+  libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev
 cmake --preset linux-release
 cmake --build --preset linux-release
 ctest --preset linux-release --output-on-failure
@@ -259,7 +346,8 @@ safe-sentinel [options]
 
   --config <path>            Site configuration file (default: configs/sentinel.json)
   --data-dir <path>          Data directory (default: data)
-  --port <1-65535>           HTTP port (default: 8080)
+  --port <1-65535>           HTTP UI port (default: 8080)
+  --bind <address>           HTTP UI bind address (default: 0.0.0.0; use 127.0.0.1 for local only)
   --validate-config <path>   Validate a site configuration file and print a JSON report
   --simulate-video <path>    Offline simulation against a recorded video
   --diagnostics              Print the diagnostics bundle to stdout
@@ -302,8 +390,15 @@ build\windows-mingw-release\bin\safe-sentinel.exe --simulate-video tests\fixture
 ```
 
 With no action flag, `safe-sentinel --config <path> --data-dir <path>` runs the
-ingestion runtime until SIGINT/SIGTERM (`--port` is reserved for the HTTP UI,
-Phase 5):
+full node until SIGINT/SIGTERM, including the embedded HTTP server and Web UI
+(default `http://<host>:8080/`, `--bind`/`--port` or `SAFE_SENTINEL_BIND_ADDR`
+/ `SAFE_SENTINEL_PORT` override):
+
+- on first start, prints a one-time setup token to the console and shows the
+  setup wizard at `/` (creating the first administrator and optionally setting
+  the site name/timezone); after setup, administrators land in the admin
+  console, operators are taken straight to the Guard Co-Pilot view at `/guard`,
+  and viewers get read-only access;
 
 - validates the site config (invalid/unreadable config prints the JSON
   validation report and exits `1`);
@@ -321,15 +416,22 @@ Phase 5):
   motion gate, the shared inference worker pool, the tracker and the rule
   engine; confirmed/updated/closed rule events are persisted to the `events`
   table and logged as structured `rules` records;
+- starts the configuration lifecycle service (draft/validate/apply/rollback,
+  hot reload), authentication service, alert dispatcher, evidence service and
+  HTTP API; configuration applied from the UI is hot-reloaded (cameras whose
+  stream fields did not change are reconfigured in place; evidence and alert
+  configuration are updated atomically);
 - updates `camera_health`, per-camera metrics and JSON logs in
   `<data-dir>/logs/sentinel.log`;
-- on stop, joins camera threads (closing active rule events), stops the
-  inference workers, flushes final health rows, checkpoints the WAL and closes
-  the database.
+- on stop, stops the HTTP server first, joins camera threads (closing active
+  rule events), stops evidence/alert workers, flushes final health rows,
+  checkpoints the WAL and closes the database.
 
 `sentinel-media-child` must sit next to `safe-sentinel` in `bin/` (or be
 overridden with `SAFE_SENTINEL_MEDIA_CHILD`). `--diagnostics` still prints a
-banner and exits with code `3`.
+banner and exits with code `3`; the redacted diagnostics ZIP is available from
+the admin console or `GET /api/system/diagnostics`. See
+`docs/phase5-server-auth-ui.md` for the API/UI walkthrough and security notes.
 
 ## Configuration
 
@@ -467,7 +569,10 @@ src/evidence/ evidence ring buffer, overlays/JPEG, atomic files, FFmpeg libav cl
 src/alert/    alert outbox dispatcher, Telegram/webhook channels, templates,
               HMAC payload signing, WinHTTP/libcurl HTTP client
 src/verify/   optional VLM verification contract
-src/api/      embedded HTTP server and web UI backend
+src/api/      embedded HTTP server, auth/RBAC, config lifecycle, REST/media routes,
+              Guard presenter, preview cache, diagnostics/backup ZIP
+web/          vanilla HTML5/CSS/JS admin console (index.html, admin.js,
+              admin-config.js) and Guard Co-Pilot view (guard.html, guard.js)
 docs/benchmarks/  Phase 2 reference benchmark reports
 scripts/      local RTSP loop rig (MediaMTX v1.22.1 + FFmpeg publisher)
 tests/        unit tests, golden fixtures, integration tests (media pipeline,
@@ -482,6 +587,7 @@ tools/        model export, vision fixture generation, license checks
 - Decisions: `docs/adr/ADR-001-media-isolation.md`,
   `docs/adr/ADR-002-clip-codec-licensing.md`
 - Phase 4 evidence and alerts: `docs/phase4-evidence-and-alerts.md`
+- Phase 5 server, auth and web UI: `docs/phase5-server-auth-ui.md`
 - Third-party licenses and obligations: `THIRD_PARTY_NOTICES.md` and
   `licenses/`
 - Licensing policy: no GPL/AGPL components in the default build; the default

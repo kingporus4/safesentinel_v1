@@ -270,6 +270,14 @@ target_compile_definitions(api_media_system_test PRIVATE
   SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
 )
 add_dependencies(api_media_system_test sentinel-media-child)
+sentinel_add_unit_test(api_web_ui_test
+  SOURCES integration/api_web_ui_test.cpp
+  LIBRARIES sentinel::app httplib::httplib
+)
+target_compile_definitions(api_web_ui_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(api_web_ui_test sentinel-media-child)
 
 sentinel_add_unit_test(track_kalman_test
   SOURCES unit/track/kalman_test.cpp

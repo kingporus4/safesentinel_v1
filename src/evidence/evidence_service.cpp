@@ -210,6 +210,19 @@ bool same_camera_context(const CameraEvidenceContext& a, const CameraEvidenceCon
          same_masks(a.privacy_masks, b.privacy_masks);
 }
 
+// Removes a spool directory, retrying briefly: on Windows antivirus/indexer
+// scans can hold freshly written frame files open for a few milliseconds.
+void remove_directory_best_effort(const std::filesystem::path& directory) {
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+    if (!ec && !std::filesystem::exists(directory)) {
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(15 * (attempt + 1)));
+  }
+}
+
 }  // namespace
 
 struct EvidenceService::Impl {
@@ -493,10 +506,7 @@ struct EvidenceService::Impl {
 
   void process_clip_job(ClipJob& job) {
     const auto started_at = std::chrono::steady_clock::now();
-    const auto cleanup = [&job]() {
-      std::error_code ec;
-      std::filesystem::remove_all(job.spool_dir, ec);
-    };
+    const auto cleanup = [&job]() { remove_directory_best_effort(job.spool_dir); };
 
     if (job.frame_count == 0U || job.write_failed) {
       cleanup();
@@ -963,17 +973,15 @@ struct EvidenceService::Impl {
     const std::size_t keep = std::min(pre_roll.size(), max_frames);
     const std::size_t start_index = pre_roll.size() - keep;
     const std::filesystem::path spool_dir = tmp_dir / ("event_" + event.event_id);
+    remove_directory_best_effort(spool_dir);
     std::error_code ec;
-    std::filesystem::remove_all(spool_dir, ec);
-    ec.clear();
     std::filesystem::create_directories(spool_dir, ec);
     bool spool_ok = !ec;
     for (std::size_t i = start_index; spool_ok && i < pre_roll.size(); ++i) {
       spool_ok = write_file_bytes(spool_dir / frame_file_name(i - start_index), pre_roll[i].jpeg);
     }
     if (!spool_ok) {
-      std::error_code rm_ec;
-      std::filesystem::remove_all(spool_dir, rm_ec);
+      remove_directory_best_effort(spool_dir);
       mark_clip_status(event.event_id, "failed", std::nullopt);
       if (options.metrics != nullptr) {
         options.metrics->increment("evidence_clip_failures", 1);

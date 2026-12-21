@@ -104,7 +104,7 @@ are exported or fetched and verified against `models/manifest.json`.
 
 | Component | Version | License | Copyright / notice | License text |
 |---|---|---|---|---|
-| cpp-httplib (header-only; mock HTTP servers in tests, future embedded API) | 0.72.0 | MIT | Copyright (c) 2017 yhirose; SHA-256 `9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510` | `licenses/cpp-httplib_LICENSE.txt` |
+| cpp-httplib (header-only; embedded API server + mock HTTP servers in tests) | 0.72.0 | MIT | Copyright (c) 2017 yhirose; SHA-256 `9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510` | `licenses/cpp-httplib_LICENSE.txt` |
 | libcurl (Linux only, system shared library: alert HTTP/HTTPS client) | distro package (`libcurl4-openssl-dev`) | curl (MIT-like) | Copyright (c) Daniel Stenberg and contributors; linked dynamically, not bundled | distro license (`/usr/share/doc/libcurl4/copyright`) |
 | WinHTTP (Windows only: alert HTTP/HTTPS client) | OS component | Microsoft Windows SDK / OS terms | Part of Windows 10+; no third-party code linked | - |
 
@@ -114,9 +114,11 @@ are exported or fetched and verified against `models/manifest.json`.
   The TLS stack is therefore the operating system's/distro's, not a bundled
   library. Linux packages must declare the `libcurl4` runtime dependency.
 - cpp-httplib is compiled header-only (`HTTPLIB_COMPILE=OFF`) with OpenSSL,
-  wolfSSL, MbedTLS, zlib, brotli and zstd support disabled; it is used by
-  `alert_http_integration_test` (and `app_runtime_test`) as local mock Telegram
-  Bot API / webhook servers. It is not shipped in `safe-sentinel` binaries.
+  wolfSSL, MbedTLS, zlib, brotli and zstd support disabled. Since Phase 5 it
+  powers the embedded HTTP API/Web UI server in `safe-sentinel` (`src/api/`)
+  as well as the mock Telegram Bot API / webhook servers used by integration
+  tests. Built-in TLS is not enabled in this build; the UI is intended for
+  LAN use or behind a TLS reverse proxy.
 - No GPL/AGPL codecs are linked: the shipped FFmpeg build is LGPL-only and the
   clip encoder chain is `libopenh264` (OpenH264, BSD-2-Clause) -> `mpeg4` ->
   `mjpeg` (see `docs/adr/ADR-002-clip-codec-licensing.md`).

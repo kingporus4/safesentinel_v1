@@ -1,0 +1,129 @@
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "api_test_support.hpp"
+#include "app/runtime.hpp"
+
+namespace {
+
+using api_test::HttpSession;
+using api_test::Reply;
+using nlohmann::json;
+using sentinel::app::Runtime;
+using sentinel::app::RuntimeOptions;
+
+class ApiWebUiTest : public ::testing::Test {
+ protected:
+  ApiWebUiTest() : dir_("api_web_ui") {}
+
+  void SetUp() override {
+    data_dir_ = dir_.path() / "data";
+    config_path_ = dir_.path() / "site.json";
+    const json document = api_test::make_api_test_document("http://127.0.0.1:1/hook");
+    api_test::write_file(config_path_, document.dump(2));
+    RuntimeOptions options;
+    options.config_path = config_path_;
+    options.data_dir = data_dir_;
+    options.console_logging = false;
+    options.media_child_executable = SENTINEL_MEDIA_CHILD_EXE;
+    options.env_lookup = [](std::string_view name) -> std::string {
+      if (name == "SAFE_SENTINEL_SETUP_TOKEN") {
+        return "setup-token-test";
+      }
+      return {};
+    };
+    options.http_enabled = true;
+    options.bind_address = "127.0.0.1";
+    options.http_port = 0;
+    options.web_root = api_test::repo_web_root();
+    runtime_ = std::make_unique<Runtime>(std::move(options));
+    std::string error;
+    int exit_code = -1;
+    ASSERT_TRUE(runtime_->start(error, exit_code)) << error;
+    port_ = runtime_->http_port();
+    ASSERT_GT(port_, 0);
+  }
+
+  void TearDown() override {
+    if (runtime_) {
+      runtime_->stop();
+    }
+    runtime_.reset();
+  }
+
+  api_test::TempDir dir_;
+  std::filesystem::path data_dir_;
+  std::filesystem::path config_path_;
+  std::unique_ptr<Runtime> runtime_;
+  int port_ = 0;
+};
+
+TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies) {
+  HttpSession anonymous("127.0.0.1", port_);
+
+  const Reply index = anonymous.get("/", /*use_auth=*/false);
+  ASSERT_EQ(index.status, 200) << index.body;
+  EXPECT_NE(index.header("Content-Type").find("text/html"), std::string::npos);
+  EXPECT_NE(index.header("Content-Security-Policy").find("default-src 'self'"), std::string::npos);
+  EXPECT_NE(index.body.find("Safe Sentinel"), std::string::npos);
+  EXPECT_NE(index.body.find("src=\"/admin.js\""), std::string::npos);
+  EXPECT_NE(index.body.find("src=\"/admin-config.js\""), std::string::npos);
+  EXPECT_NE(index.body.find("href=\"/styles.css\""), std::string::npos);
+  EXPECT_EQ(index.body.find("http://"), std::string::npos);
+  EXPECT_EQ(index.body.find("https://"), std::string::npos);
+
+  const Reply guard = anonymous.get("/guard", /*use_auth=*/false);
+  ASSERT_EQ(guard.status, 200) << guard.body;
+  EXPECT_NE(guard.header("Content-Type").find("text/html"), std::string::npos);
+  EXPECT_NE(guard.body.find("All Clear"), std::string::npos);
+  EXPECT_NE(guard.body.find("src=\"/guard.js\""), std::string::npos);
+  EXPECT_NE(guard.body.find("href=\"/guard.css\""), std::string::npos);
+  EXPECT_NE(guard.body.find("Checked / Handled"), std::string::npos);
+  EXPECT_NE(guard.body.find("Authorized / Ignore"), std::string::npos);
+  EXPECT_EQ(guard.body.find("http://"), std::string::npos);
+
+  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js"}) {
+    const Reply script = anonymous.get(path, /*use_auth=*/false);
+    ASSERT_EQ(script.status, 200) << path;
+    EXPECT_NE(script.header("Content-Type").find("javascript"), std::string::npos)
+        << script.header("Content-Type");
+    EXPECT_GT(script.body.size(), 500U) << path;
+    // No external scripts, stylesheets or API calls (everything is same-origin).
+    EXPECT_EQ(script.body.find("src=\"http"), std::string::npos) << path;
+    EXPECT_EQ(script.body.find("href=\"http"), std::string::npos) << path;
+    EXPECT_EQ(script.body.find("fetch(\"http"), std::string::npos) << path;
+  }
+  for (const char* path : {"/styles.css", "/guard.css"}) {
+    const Reply style = anonymous.get(path, /*use_auth=*/false);
+    ASSERT_EQ(style.status, 200) << path;
+    EXPECT_NE(style.header("Content-Type").find("text/css"), std::string::npos);
+    EXPECT_EQ(style.body.find("url(http"), std::string::npos) << path;
+    EXPECT_EQ(style.body.find("@import"), std::string::npos) << path;
+  }
+}
+
+TEST_F(ApiWebUiTest, ScriptsAvoidInlineHandlersAndDangerousPatterns) {
+  HttpSession anonymous("127.0.0.1", port_);
+  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js"}) {
+    const Reply script = anonymous.get(path, /*use_auth=*/false);
+    ASSERT_EQ(script.status, 200) << path;
+    // CSP script-src 'self' forbids inline handlers; keep scripts clean.
+    EXPECT_EQ(script.body.find("onclick="), std::string::npos) << path;
+    EXPECT_EQ(script.body.find("eval("), std::string::npos) << path;
+    // Guard view must not show technical jargon in its own UI labels.
+    if (std::string(path) == "/guard.js") {
+      EXPECT_EQ(script.body.find("track_id"), std::string::npos);
+      EXPECT_EQ(script.body.find("z_score"), std::string::npos);
+    }
+  }
+  // The guard page never links to admin/configuration/settings panels.
+  const Reply guard = anonymous.get("/guard", /*use_auth=*/false);
+  ASSERT_EQ(guard.status, 200);
+  EXPECT_EQ(guard.body.find("/admin.js"), std::string::npos);
+  EXPECT_EQ(guard.body.find("settings"), std::string::npos);
+}
+
+}  // namespace
