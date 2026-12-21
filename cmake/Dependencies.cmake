@@ -91,10 +91,12 @@ if(WIN32)
       DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(libsodium_prebuilt)
+    # FetchContent strips the archive's single top-level "libsodium/" folder,
+    # so include/ and x64/ sit directly in the source directory.
     add_library(sodium STATIC IMPORTED GLOBAL)
     set_target_properties(sodium PROPERTIES
-      IMPORTED_LOCATION "${libsodium_prebuilt_SOURCE_DIR}/libsodium/x64/Release/v143/static/libsodium.lib"
-      INTERFACE_INCLUDE_DIRECTORIES "${libsodium_prebuilt_SOURCE_DIR}/libsodium/include"
+      IMPORTED_LOCATION "${libsodium_prebuilt_SOURCE_DIR}/x64/Release/v143/static/libsodium.lib"
+      INTERFACE_INCLUDE_DIRECTORIES "${libsodium_prebuilt_SOURCE_DIR}/include"
       INTERFACE_COMPILE_DEFINITIONS "SODIUM_STATIC"
     )
   endif()
