@@ -1,0 +1,35 @@
+include_guard(GLOBAL)
+
+# Sanitizer presets (SYSTEM_ARCHITECTURE_AND_PLAN.md 14.2 / 17.2).
+# Controlled by SENTINEL_SANITIZE_ADDRESS and SENTINEL_SANITIZE_UNDEFINED.
+# MSVC supports AddressSanitizer only; GCC/Clang support ASan + UBSan.
+function(sentinel_apply_sanitizers target)
+  if(NOT SENTINEL_SANITIZE_ADDRESS AND NOT SENTINEL_SANITIZE_UNDEFINED)
+    return()
+  endif()
+
+  if(MSVC)
+    if(SENTINEL_SANITIZE_ADDRESS)
+      target_compile_options(${target} PRIVATE /fsanitize=address)
+      # MSVC links the ASan runtime through the default runtime library: no extra link flags.
+    endif()
+    if(SENTINEL_SANITIZE_UNDEFINED)
+      message(WARNING "UBSan is not supported with MSVC; ignoring SENTINEL_SANITIZE_UNDEFINED for ${target}")
+    endif()
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(_san_flags "")
+    if(SENTINEL_SANITIZE_ADDRESS)
+      list(APPEND _san_flags -fsanitize=address -fno-omit-frame-pointer)
+    endif()
+    if(SENTINEL_SANITIZE_UNDEFINED)
+      list(APPEND _san_flags -fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    endif()
+    target_compile_options(${target} PRIVATE ${_san_flags})
+    get_target_property(_target_type ${target} TYPE)
+    if(_target_type STREQUAL "EXECUTABLE" OR _target_type STREQUAL "SHARED_LIBRARY")
+      target_link_options(${target} PRIVATE ${_san_flags})
+    endif()
+  else()
+    message(WARNING "Sanitizers not configured for compiler '${CMAKE_CXX_COMPILER_ID}'")
+  endif()
+endfunction()

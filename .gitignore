@@ -1,0 +1,42 @@
+# Build outputs
+/build/
+/out/
+/cmake-build-*/
+/compile_commands.json
+
+# Runtime data and secrets (never commit)
+/data/
+*.db
+*.db-wal
+*.db-shm
+secrets.enc
+secrets.key
+.env
+.env.*
+
+# Logs
+*.log
+
+# Model binaries (large, verified by SHA-256; fetched or exported separately)
+/models/*.onnx
+/models/*.pt
+/models/*.pth
+
+# IDE / editor
+.idea/
+.vs/
+.vscode/
+*.user
+*.suo
+*.swp
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+!.github/
+
+# OS
+Thumbs.db
+.DS_Store

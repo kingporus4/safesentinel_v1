@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# sentinel_core: pure-C++20 foundations (Phase 0)
+# ---------------------------------------------------------------------------
+add_library(sentinel_core STATIC
+  core/result.cpp
+  core/version.cpp
+  core/time.cpp
+  core/id.cpp
+  core/crypto.cpp
+  core/metrics.cpp
+  core/redact.cpp
+  core/logging.cpp
+  core/config.cpp
+)
+add_library(sentinel::core ALIAS sentinel_core)
+target_include_directories(sentinel_core
+  PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_BINARY_DIR}/generated"
+)
+target_link_libraries(sentinel_core
+  PUBLIC
+    nlohmann_json::nlohmann_json
+  PRIVATE
+    spdlog::spdlog
+    sodium
+    nlohmann_json_schema_validator::validator
+)
+sentinel_apply_strict_warnings(sentinel_core)
+sentinel_apply_sanitizers(sentinel_core)
+
+# ---------------------------------------------------------------------------
+# sentinel_store: SQLite wrapper + forward-only migrations (Phase 0)
+# ---------------------------------------------------------------------------
+add_library(sentinel_store STATIC
+  store/sqlite.cpp
+  store/migrations.cpp
+)
+add_library(sentinel::store ALIAS sentinel_store)
+target_link_libraries(sentinel_store
+  PUBLIC
+    sentinel::core
+  PRIVATE
+    sqlite3
+)
+sentinel_apply_strict_warnings(sentinel_store)
+sentinel_apply_sanitizers(sentinel_store)
+
+# ---------------------------------------------------------------------------
+# sentinel_app: CLI parsing + validate-config command (Phase 0)
+# ---------------------------------------------------------------------------
+add_library(sentinel_app STATIC
+  app/cli.cpp
+)
+add_library(sentinel::app ALIAS sentinel_app)
+target_link_libraries(sentinel_app
+  PUBLIC
+    sentinel::core
+)
+sentinel_apply_strict_warnings(sentinel_app)
+sentinel_apply_sanitizers(sentinel_app)
+
+add_executable(safe_sentinel
+  main.cpp
+)
+set_target_properties(safe_sentinel PROPERTIES OUTPUT_NAME "safe-sentinel")
+target_link_libraries(safe_sentinel
+  PRIVATE
+    sentinel::app
+)
+sentinel_apply_strict_warnings(safe_sentinel)
+sentinel_apply_sanitizers(safe_sentinel)
