@@ -1,0 +1,219 @@
+{
+  "schema_version": "1.0",
+  "site": {
+    "name": "North Logistics Yard",
+    "timezone": "Asia/Kolkata",
+    "locale": "en-IN",
+    "holidays": ["2027-01-26", "2027-03-10", "2027-08-15"],
+    "shifts": [
+      { "id": "day", "name": "Day Shift", "start": "06:00", "end": "18:00" },
+      { "id": "night", "name": "Night Shift", "start": "18:00", "end": "06:00" }
+    ]
+  },
+  "runtime": {
+    "analysis_fps": 3,
+    "evidence_fps": 5,
+    "guard_ui": {
+      "sound_enabled_default": true,
+      "chime_volume": 0.3,
+      "autoplay_clip": true,
+      "clip_preview_seconds": 10,
+      "show_offline_notices": true
+    },
+    "motion_gate": {
+      "enabled": true,
+      "scope": "active_zones",
+      "scale_width": 320,
+      "pixel_delta_threshold": 18,
+      "min_changed_ratio": 0.0025,
+      "min_blob_area_ratio": 0.0015,
+      "active_hold_seconds": 6,
+      "heartbeat_seconds": 5,
+      "lighting_change_ratio": 0.45,
+      "lighting_cooldown_ms": 1500,
+      "background_alpha": 0.02
+    },
+    "inference": {
+      "model_id": "dfine_nano_coco_v1",
+      "workers": 2,
+      "intra_op_threads": 2,
+      "inter_op_threads": 1,
+      "max_queue_depth": 16,
+      "max_batch": 1,
+      "confidence_threshold": { "default": 0.35, "person": 0.35, "truck": 0.40, "car": 0.40 },
+      "min_box_width_norm": { "default": 0.0, "person": 0.012 }
+    },
+    "tracker": {
+      "high_score_threshold": 0.5,
+      "low_score_threshold": 0.1,
+      "iou_match_threshold": 0.3,
+      "low_iou_match_threshold": 0.2,
+      "min_hits_to_confirm": 3,
+      "confirm_window_seconds": 3.0,
+      "max_lost_seconds": 2.0,
+      "velocity_ema_alpha": 0.4,
+      "trajectory_points": 30
+    },
+    "evidence": {
+      "pre_seconds": 5,
+      "post_seconds": 10,
+      "max_clip_seconds": 30,
+      "jpeg_quality": 82,
+      "max_width": 1280,
+      "overlay": true,
+      "retention_days": 30,
+      "max_storage_gb": 40,
+      "disk_warn_ratio": 0.80,
+      "disk_critical_ratio": 0.90
+    },
+    "baseline": {
+      "enabled": true,
+      "warmup_days": 7,
+      "bucket_minutes": 1,
+      "min_samples_per_bucket": 12,
+      "z_threshold": 3.5,
+      "sigma_floor_ratio": 0.1,
+      "sigma_floor_min": 0.5,
+      "ewma_alpha": 0.05
+    }
+  },
+  "models": {
+    "dfine_nano_coco_v1": {
+      "path": "models/dfine_nano.onnx",
+      "sha256": "13ef4751802907ccd531d2f07c4cfd5792b4136ef79e868f676f948d7a08936d",
+      "family": "dfine",
+      "input_name": "images",
+      "input_size": [640, 640],
+      "color_order": "rgb",
+      "normalization": "scale_0_1",
+      "layout": "nchw",
+      "dtype": "float32",
+      "license": "Apache-2.0",
+      "source": "https://github.com/Peterande/D-FINE",
+      "class_map": {
+        "0": "person", "1": "bicycle", "2": "car", "3": "motorcycle",
+        "5": "bus", "7": "truck"
+      }
+    }
+  },
+  "cameras": [
+    {
+      "id": "yard_cam_04",
+      "name": "Gate 2 - Loading Bay 2",
+      "enabled": true,
+      "stream": {
+        "url_env": "SAFE_SENTINEL_CAM_YARD_04_URL",
+        "transport": "tcp",
+        "analysis_width": 1280,
+        "analysis_height": 720,
+        "stall_timeout_seconds": 8,
+        "reconnect_backoff_seconds": [1, 2, 5, 10, 30]
+      },
+      "runtime_overrides": { "analysis_fps": 3 },
+      "privacy_masks": [
+        {
+          "id": "neighbor_property",
+          "polygon": [[0.0, 0.0], [0.16, 0.0], [0.16, 0.30], [0.0, 0.30]],
+          "exclude_from_analysis": true,
+          "exclude_from_evidence": true
+        }
+      ],
+      "zones": [
+        {
+          "id": "loading_bay_2",
+          "name": "Loading Bay 2",
+          "polygon": [[0.164, 0.667], [0.508, 0.639], [0.562, 0.972], [0.141, 0.986]],
+          "color": "#ff4d4d",
+          "severity_hint": "high"
+        },
+        {
+          "id": "gate_lane_in",
+          "name": "Gate Inbound Lane",
+          "polygon": [[0.55, 0.45], [0.95, 0.45], [0.98, 0.90], [0.52, 0.90]],
+          "direction": { "from": [0.70, 0.85], "to": [0.70, 0.50], "tolerance_deg": 30 }
+        }
+      ],
+      "rules": [
+        {
+          "id": "r_after_hours_bay2",
+          "name": "After-hours intrusion in Loading Bay 2",
+          "type": "zone_presence",
+          "enabled": true,
+          "severity": "high",
+          "zones": ["loading_bay_2"],
+          "target_classes": ["person"],
+          "schedule": "night_22_0530",
+          "params": { "min_dwell_seconds": 3, "min_confidence": 0.35 },
+          "persistence": { "min_hits": 3, "window_seconds": 2.0, "release_seconds": 1.5 },
+          "cooldown": { "seconds": 60, "scope": "zone" },
+          "notify": ["telegram_security", "webhook_erp"]
+        },
+        {
+          "id": "r_truck_idling_bay2",
+          "name": "Unscheduled truck idling in Loading Bay 2",
+          "type": "stationary",
+          "enabled": true,
+          "severity": "medium",
+          "zones": ["loading_bay_2"],
+          "target_classes": ["truck"],
+          "schedule": "always",
+          "params": { "max_speed_norm": 0.008, "min_dwell_seconds": 600, "min_confidence": 0.4 },
+          "persistence": { "min_hits": 5, "window_seconds": 6.0, "release_seconds": 5.0 },
+          "cooldown": { "seconds": 1800, "scope": "subject" },
+          "notify": ["telegram_security"]
+        },
+        {
+          "id": "r_wrong_way_gate",
+          "name": "Wrong-way vehicle in inbound lane",
+          "type": "wrong_direction",
+          "enabled": true,
+          "severity": "high",
+          "zones": ["gate_lane_in"],
+          "target_classes": ["truck", "car", "bus"],
+          "schedule": "always",
+          "params": { "tolerance_deg": 30, "min_speed_norm": 0.015, "min_track_age_seconds": 1.0 },
+          "persistence": { "min_hits": 3, "window_seconds": 2.0, "release_seconds": 1.0 },
+          "cooldown": { "seconds": 120, "scope": "zone" },
+          "notify": ["telegram_security"]
+        }
+      ]
+    }
+  ],
+  "schedules": [
+    {
+      "id": "night_22_0530",
+      "timezone": "Asia/Kolkata",
+      "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+      "windows": [{ "start": "22:00", "end": "05:30" }],
+      "exclude_dates": ["2027-01-26", "2027-03-10"]
+    }
+  ],
+  "alert_channels": {
+    "telegram_security": {
+      "type": "telegram",
+      "bot_token_env": "SAFE_SENTINEL_TELEGRAM_BOT_TOKEN",
+      "chat_id_env": "SAFE_SENTINEL_TELEGRAM_CHAT_ID",
+      "min_severity": "medium",
+      "attach_snapshot": true,
+      "send_clip_followup": false,
+      "quiet_hours_schedule": null,
+      "timeout_seconds": 10,
+      "max_attempts": 8
+    },
+    "webhook_erp": {
+      "type": "webhook",
+      "url_env": "SAFE_SENTINEL_ERP_WEBHOOK_URL",
+      "secret_env": "SAFE_SENTINEL_ERP_WEBHOOK_SECRET",
+      "min_severity": "high",
+      "include_snapshot_base64": false,
+      "timeout_seconds": 5,
+      "max_attempts": 8
+    }
+  },
+  "retention": {
+    "events_days": 365,
+    "audit_days": 365,
+    "logs_days": 30,
+    "baseline_days": 400
+  }
+}
