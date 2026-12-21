@@ -55,7 +55,7 @@ CivilDate civil_from_days(std::int64_t days) {
 
 std::string iso_date_from_days(std::int64_t days) {
   const CivilDate date = civil_from_days(days);
-  char buffer[16];
+  char buffer[64];
   std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d", date.year, date.month, date.day);
   return std::string(buffer);
 }
