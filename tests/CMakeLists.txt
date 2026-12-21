@@ -67,3 +67,11 @@ sentinel_add_unit_test(contracts_interface_headers_test
   SOURCES unit/contracts/interface_headers_test.cpp
   LIBRARIES sentinel::core
 )
+sentinel_add_unit_test(media_foundation_test
+  SOURCES
+    unit/media/wire_format_test.cpp
+    unit/media/error_classifier_test.cpp
+    unit/media/frame_sampler_test.cpp
+    unit/media/test_video_source_test.cpp
+  LIBRARIES sentinel::media
+)

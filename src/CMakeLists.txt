@@ -30,6 +30,25 @@ sentinel_apply_strict_warnings(sentinel_core)
 sentinel_apply_sanitizers(sentinel_core)
 
 # ---------------------------------------------------------------------------
+# sentinel_media: source-neutral frame model + ingest adapters (Phase 1)
+# ---------------------------------------------------------------------------
+add_library(sentinel_media STATIC
+  media/wire_format.cpp
+  media/error_classifier.cpp
+  media/frame_sampler.cpp
+  media/test_video_source.cpp
+)
+add_library(sentinel::media ALIAS sentinel_media)
+target_include_directories(sentinel_media PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sentinel_media
+  PUBLIC
+    sentinel::core
+    opencv_core
+)
+sentinel_apply_strict_warnings(sentinel_media)
+sentinel_apply_sanitizers(sentinel_media)
+
+# ---------------------------------------------------------------------------
 # sentinel_store: SQLite wrapper + forward-only migrations (Phase 0)
 # ---------------------------------------------------------------------------
 add_library(sentinel_store STATIC

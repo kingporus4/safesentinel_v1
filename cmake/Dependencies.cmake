@@ -1,15 +1,16 @@
 include_guard(GLOBAL)
 
-# Pinned third-party dependencies for the Phase 0 foundation.
+# Pinned third-party dependencies.
 #
 # Locked decision (SYSTEM_ARCHITECTURE_AND_PLAN.md 14.2): dependencies are pinned
 # by exact commit / content hash. This file is the FetchContent fallback that
 # works with MinGW-w64 locally and any CMake 3.25+ toolchain; vcpkg.json carries
 # the same pins for manifest-mode builds in CI.
 #
-# Phase 1/2 dependencies (OpenCV, FFmpeg libav, ONNX Runtime, OpenH264) are
-# added here when those phases begin; they are intentionally absent from the
-# Phase 0 build so foundation tests stay fast and hermetic.
+# Phase 0 foundation deps: nlohmann/json, json-schema-validator, spdlog,
+# libsodium, SQLite, GoogleTest.
+# Phase 1 media deps: OpenCV (minimal modules) and FFmpeg libav (LGPL shared).
+# Phase 2 deps (ONNX Runtime, OpenH264) are added here when those phases begin.
 
 include(FetchContent)
 
@@ -142,6 +143,191 @@ if(MSVC)
   target_compile_options(sqlite3 PRIVATE /w)
 else()
   target_compile_options(sqlite3 PRIVATE -w)
+endif()
+
+# ---------------------------------------------------------------------------
+# OpenCV 4.14.0 (Apache-2.0), minimal modules only:
+#   core, imgproc, imgcodecs (Section 18.1 / Phase 1+)
+#
+# Built statically from the pinned release tarball so MinGW local builds and
+# MSVC/Linux CI use the same version. Optional third-party downloads (IPP,
+# OpenCL, Quirc, ADE, G-API) are disabled; imgcodecs keeps bundled zlib/libpng/
+# libjpeg-turbo for snapshot JPEG encoding in later phases.
+# ---------------------------------------------------------------------------
+FetchContent_Declare(opencv
+  URL https://github.com/opencv/opencv/archive/refs/tags/4.14.0.tar.gz
+  URL_HASH SHA256=ee8fb9b30eb60850431b4656447080e3737b56e45719c92b67f245950609f86e
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+set(BUILD_LIST "core,imgproc,imgcodecs" CACHE STRING "" FORCE)
+set(BUILD_opencv_world OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_PERF_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BUILD_opencv_apps OFF CACHE BOOL "" FORCE)
+set(BUILD_opencv_python2 OFF CACHE BOOL "" FORCE)
+set(BUILD_opencv_python3 OFF CACHE BOOL "" FORCE)
+set(BUILD_opencv_js OFF CACHE BOOL "" FORCE)
+set(BUILD_JAVA OFF CACHE BOOL "" FORCE)
+set(BUILD_OBJC OFF CACHE BOOL "" FORCE)
+set(BUILD_ANDROID_PROJECTS OFF CACHE BOOL "" FORCE)
+set(BUILD_ZLIB ON CACHE BOOL "" FORCE)
+set(BUILD_PNG ON CACHE BOOL "" FORCE)
+set(BUILD_JPEG ON CACHE BOOL "" FORCE)
+set(WITH_JPEG ON CACHE BOOL "" FORCE)
+set(WITH_PNG ON CACHE BOOL "" FORCE)
+set(WITH_TIFF OFF CACHE BOOL "" FORCE)
+set(WITH_WEBP OFF CACHE BOOL "" FORCE)
+set(WITH_OPENEXR OFF CACHE BOOL "" FORCE)
+set(WITH_JASPER OFF CACHE BOOL "" FORCE)
+set(WITH_OPENJPEG OFF CACHE BOOL "" FORCE)
+set(WITH_IPP OFF CACHE BOOL "" FORCE)
+set(WITH_OPENCL OFF CACHE BOOL "" FORCE)
+set(WITH_OPENCLAMDBLAS OFF CACHE BOOL "" FORCE)
+set(WITH_OPENCLAMDFFT OFF CACHE BOOL "" FORCE)
+set(WITH_OPENCL_SVM OFF CACHE BOOL "" FORCE)
+set(WITH_ADE OFF CACHE BOOL "" FORCE)
+set(WITH_QUIRC OFF CACHE BOOL "" FORCE)
+set(WITH_TBB OFF CACHE BOOL "" FORCE)
+set(WITH_OPENMP OFF CACHE BOOL "" FORCE)
+set(WITH_PTHREADS_PF OFF CACHE BOOL "" FORCE)
+set(WITH_GTK OFF CACHE BOOL "" FORCE)
+set(WITH_QT OFF CACHE BOOL "" FORCE)
+set(WITH_VTK OFF CACHE BOOL "" FORCE)
+set(WITH_EIGEN OFF CACHE BOOL "" FORCE)
+set(WITH_LAPACK OFF CACHE BOOL "" FORCE)
+set(WITH_FFMPEG OFF CACHE BOOL "" FORCE)
+set(WITH_GSTREAMER OFF CACHE BOOL "" FORCE)
+set(WITH_V4L OFF CACHE BOOL "" FORCE)
+set(WITH_1394 OFF CACHE BOOL "" FORCE)
+set(WITH_PROTOBUF OFF CACHE BOOL "" FORCE)
+set(WITH_CUDA OFF CACHE BOOL "" FORCE)
+set(WITH_OPENVX OFF CACHE BOOL "" FORCE)
+set(WITH_ITT OFF CACHE BOOL "" FORCE)
+set(WITH_VA OFF CACHE BOOL "" FORCE)
+set(WITH_VA_INTEL OFF CACHE BOOL "" FORCE)
+set(WITH_MSMF OFF CACHE BOOL "" FORCE)
+set(WITH_DIRECTX OFF CACHE BOOL "" FORCE)
+set(WITH_DIRECTML OFF CACHE BOOL "" FORCE)
+set(WITH_NVCUVID OFF CACHE BOOL "" FORCE)
+set(WITH_NVCUVENC OFF CACHE BOOL "" FORCE)
+set(WITH_OBSENSOR OFF CACHE BOOL "" FORCE)
+set(OPENCV_ENABLE_ALLOCATOR_STATS OFF CACHE BOOL "" FORCE)
+set(OPENCV_GENERATE_SETUPVARS OFF CACHE BOOL "" FORCE)
+set(OPENCV_GENERATE_PKGCONFIG OFF CACHE BOOL "" FORCE)
+set(OPENCV_INSTALL OFF CACHE BOOL "" FORCE)
+set(ENABLE_CONFIG_VERIFICATION OFF CACHE BOOL "" FORCE)
+set(ENABLE_PRECOMPILED_HEADERS OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(opencv)
+foreach(_sentinel_opencv_target IN ITEMS opencv_core opencv_imgproc opencv_imgcodecs)
+  if(TARGET ${_sentinel_opencv_target})
+    set_target_properties(${_sentinel_opencv_target} PROPERTIES SYSTEM TRUE)
+  endif()
+endforeach()
+if(TARGET opencv_core)
+  target_include_directories(opencv_core SYSTEM INTERFACE
+    "$<BUILD_INTERFACE:${opencv_SOURCE_DIR}/include>"
+    "$<BUILD_INTERFACE:${opencv_SOURCE_DIR}/modules/core/include>"
+    "$<BUILD_INTERFACE:${opencv_BINARY_DIR}>"
+    "$<BUILD_INTERFACE:${OPENCV_CONFIG_FILE_INCLUDE_DIR}>"
+  )
+endif()
+if(TARGET opencv_imgproc)
+  target_include_directories(opencv_imgproc SYSTEM INTERFACE
+    "$<BUILD_INTERFACE:${opencv_SOURCE_DIR}/modules/imgproc/include>"
+  )
+endif()
+if(TARGET opencv_imgcodecs)
+  target_include_directories(opencv_imgcodecs SYSTEM INTERFACE
+    "$<BUILD_INTERFACE:${opencv_SOURCE_DIR}/modules/imgcodecs/include>"
+  )
+endif()
+
+# ---------------------------------------------------------------------------
+# FFmpeg libav (LGPL-2.1+, dynamically linked; ADR-001 / Section 18.5)
+#
+# Windows: hash-pinned BtbN FFmpeg-Builds LGPL shared archive (built without
+# --enable-gpl/--enable-nonfree). It ships both MinGW (.dll.a) and MSVC (.lib)
+# import libraries so local MinGW and CI MSVC share one artifact.
+# Linux: system libav*-dev packages (LGPL shared libraries).
+#
+# Targets: FFmpeg::avformat FFmpeg::avcodec FFmpeg::avutil FFmpeg::swscale
+# ---------------------------------------------------------------------------
+if(WIN32)
+  FetchContent_Declare(ffmpeg_prebuilt
+    URL https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/ffmpeg-n8.1.4-43-gfc652537fd-win64-lgpl-shared-8.1.zip
+    URL_HASH SHA256=3fb0f39d042aa5ad724ec7b32286dc25154c1b7843fa973cc46458648cdc022f
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(ffmpeg_prebuilt)
+  # FetchContent strips the archive's single top-level directory, so include/,
+  # lib/ and bin/ sit directly in the fetched source directory.
+  if(MINGW)
+    set(_sentinel_ffmpeg_suffix ".dll.a")
+    set(_sentinel_ffmpeg_prefix "lib")
+  else()
+    set(_sentinel_ffmpeg_suffix ".lib")
+    set(_sentinel_ffmpeg_prefix "")
+  endif()
+  set(_sentinel_ffmpeg_dlls
+    avformat "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avformat-62.dll"
+    avcodec  "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avcodec-62.dll"
+    avutil   "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avutil-60.dll"
+    swscale  "${ffmpeg_prebuilt_SOURCE_DIR}/bin/swscale-9.dll"
+  )
+  list(LENGTH _sentinel_ffmpeg_dlls _sentinel_ffmpeg_dlls_len)
+  math(EXPR _sentinel_ffmpeg_last "${_sentinel_ffmpeg_dlls_len} - 1")
+  foreach(_i RANGE 0 ${_sentinel_ffmpeg_last} 2)
+    math(EXPR _j "${_i} + 1")
+    list(GET _sentinel_ffmpeg_dlls ${_i} _name)
+    list(GET _sentinel_ffmpeg_dlls ${_j} _dll)
+    add_library(FFmpeg::${_name} SHARED IMPORTED GLOBAL)
+    set_target_properties(FFmpeg::${_name} PROPERTIES
+      IMPORTED_IMPLIB "${ffmpeg_prebuilt_SOURCE_DIR}/lib/${_sentinel_ffmpeg_prefix}${_name}${_sentinel_ffmpeg_suffix}"
+      IMPORTED_LOCATION "${_dll}"
+      INTERFACE_INCLUDE_DIRECTORIES "${ffmpeg_prebuilt_SOURCE_DIR}/include"
+      SYSTEM TRUE
+    )
+  endforeach()
+  # Put the shared LGPL FFmpeg runtime next to every executables output.
+  add_custom_target(sentinel_ffmpeg_runtime ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avformat-62.dll"
+      "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avcodec-62.dll"
+      "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avutil-60.dll"
+      "${ffmpeg_prebuilt_SOURCE_DIR}/bin/swscale-9.dll"
+      "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+    COMMENT "Copying FFmpeg LGPL runtime DLLs"
+    VERBATIM
+  )
+else()
+  find_path(FFMPEG_INCLUDE_DIR NAMES libavformat/avformat.h)
+  find_library(FFMPEG_AVFORMAT_LIBRARY NAMES avformat)
+  find_library(FFMPEG_AVCODEC_LIBRARY NAMES avcodec)
+  find_library(FFMPEG_AVUTIL_LIBRARY NAMES avutil)
+  find_library(FFMPEG_SWSCALE_LIBRARY NAMES swscale)
+  if(NOT FFMPEG_INCLUDE_DIR OR NOT FFMPEG_AVFORMAT_LIBRARY OR NOT FFMPEG_AVCODEC_LIBRARY
+     OR NOT FFMPEG_AVUTIL_LIBRARY OR NOT FFMPEG_SWSCALE_LIBRARY)
+    message(FATAL_ERROR
+      "FFmpeg libav development libraries not found. Install the runtime and "
+      "development packages (Debian/Ubuntu: sudo apt-get install ffmpeg "
+      "libavformat-dev libavcodec-dev libavutil-dev libswscale-dev).")
+  endif()
+  foreach(_pair
+      "avformat;${FFMPEG_AVFORMAT_LIBRARY}"
+      "avcodec;${FFMPEG_AVCODEC_LIBRARY}"
+      "avutil;${FFMPEG_AVUTIL_LIBRARY}"
+      "swscale;${FFMPEG_SWSCALE_LIBRARY}")
+    list(GET _pair 0 _name)
+    list(GET _pair 1 _library)
+    add_library(FFmpeg::${_name} UNKNOWN IMPORTED GLOBAL)
+    set_target_properties(FFmpeg::${_name} PROPERTIES
+      IMPORTED_LOCATION "${_library}"
+      INTERFACE_INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIR}"
+      SYSTEM TRUE
+    )
+  endforeach()
 endif()
 
 # ---------------------------------------------------------------------------
