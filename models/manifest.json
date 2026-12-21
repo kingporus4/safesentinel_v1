@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.0",
+  "models": [
+    {
+      "id": "dfine_nano_coco_v1",
+      "family": "dfine",
+      "file": "dfine_nano.onnx",
+      "sha256": "13ef4751802907ccd531d2f07c4cfd5792b4136ef79e868f676f948d7a08936d",
+      "size_bytes": 15557566,
+      "input_name": "images",
+      "input_size": [
+        640,
+        640
+      ],
+      "color_order": "rgb",
+      "normalization": "scale_0_1",
+      "layout": "nchw",
+      "dtype": "float32",
+      "max_batch": 1,
+      "license": "Apache-2.0",
+      "license_url": "https://github.com/Peterande/D-FINE/blob/master/LICENSE",
+      "source_url": "https://github.com/Peterande/D-FINE",
+      "source_revision": "c09540b2475cc6eff45b1e1322bbb28eea19bb26",
+      "source_config": "configs/dfine/dfine_hgnetv2_n_coco.yml",
+      "checkpoint": {
+        "url": "https://github.com/Peterande/storage/releases/download/dfinev1.0/dfine_n_coco.pth",
+        "sha256": "41973938d2784d38a9836990d805b8392855ebf611aba55f0f7add90e110744c"
+      },
+      "export_tool": "tools/export_models.py",
+      "export_tool_version": "1.0.0",
+      "export_date": "2026-12-21",
+      "validated_onnxruntime": "1.32.0",
+      "onnx_opset": 16,
+      "class_map": {
+        "0": "person",
+        "1": "bicycle",
+        "2": "car",
+        "3": "motorcycle",
+        "5": "bus",
+        "7": "truck"
+      }
+    }
+  ]
+}

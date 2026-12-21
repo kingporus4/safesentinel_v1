@@ -1,0 +1,108 @@
+{
+  "model_id": "dfine_nano_coco_v1",
+  "onnx_file": "models/dfine_nano.onnx",
+  "onnx_sha256": "13ef4751802907ccd531d2f07c4cfd5792b4136ef79e868f676f948d7a08936d",
+  "onnx_size_bytes": 15557566,
+  "producer": {
+    "name": "pytorch",
+    "version": "2.15.0"
+  },
+  "ir_version": 8,
+  "opset_import": [
+    {
+      "domain": "",
+      "version": 16
+    }
+  ],
+  "inputs": [
+    {
+      "name": "images",
+      "dtype": "float32",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "onnx_declared_shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "layout": "NCHW",
+      "color_order": "RGB",
+      "normalization": "scale_0_1",
+      "note": "float32 in [0,1]; BGR source frames converted to RGB before packing."
+    },
+    {
+      "name": "orig_target_sizes",
+      "dtype": "int64",
+      "shape": [
+        1,
+        2
+      ],
+      "onnx_declared_shape": [
+        1,
+        2
+      ],
+      "order": [
+        "width",
+        "height"
+      ],
+      "note": "Scales normalized cxcywh->xyxy boxes to model-input pixels."
+    }
+  ],
+  "outputs": [
+    {
+      "name": "labels",
+      "dtype": "int64",
+      "shape": [
+        1,
+        300
+      ],
+      "onnx_declared_shape": [
+        "Sublabels_dim_0",
+        "Sublabels_dim_1"
+      ],
+      "note": "Top-300 COCO class ids 0..79; map through class_map, drop unknown ids."
+    },
+    {
+      "name": "boxes",
+      "dtype": "float32",
+      "shape": [
+        1,
+        300,
+        4
+      ],
+      "onnx_declared_shape": [
+        "GatherElementsboxes_dim_0",
+        "GatherElementsboxes_dim_1",
+        "Sublabels_dim_0"
+      ],
+      "format": "xyxy",
+      "frame": "model input pixels",
+      "note": "Undo letterbox: x_norm=((x-pad_x)/scale)/width, y_norm=((y-pad_y)/scale)/height; clamp [0,1]."
+    },
+    {
+      "name": "scores",
+      "dtype": "float32",
+      "shape": [
+        1,
+        300
+      ],
+      "onnx_declared_shape": [
+        "GatherElementsboxes_dim_0",
+        "GatherElementsboxes_dim_1"
+      ],
+      "note": "Sigmoid confidence aligned with labels/boxes; descending top-300, NMS-free."
+    }
+  ],
+  "runtime": {
+    "validated_onnxruntime": "1.32.0",
+    "supported_batch_sizes": [
+      1
+    ],
+    "nms_free": true
+  }
+}
