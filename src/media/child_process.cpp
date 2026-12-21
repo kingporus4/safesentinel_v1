@@ -234,6 +234,22 @@ void ignore_sigpipe_once() {
 
 #endif
 
+std::string read_env_var(const char* name) {
+#ifdef _WIN32
+  char* value = nullptr;
+  std::size_t length = 0;
+  if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
+    return {};
+  }
+  std::string result(value);
+  std::free(value);
+  return result;
+#else
+  const char* value = std::getenv(name);
+  return value == nullptr ? std::string{} : std::string(value);
+#endif
+}
+
 }  // namespace
 
 ChildProcess::ChildProcess() = default;
@@ -424,6 +440,15 @@ bool ChildProcess::start(const std::string& executable, const std::vector<std::s
     close_pipe(stdout_pipe);
     return false;
   }
+  // Close-on-exec error pipe: the child reports a failed execve() errno here,
+  // so start() can fail synchronously instead of returning a doomed child.
+  int exec_pipe[2] = {-1, -1};
+  if (!make_pipe(exec_pipe)) {
+    close_pipe(stdin_pipe);
+    close_pipe(stdout_pipe);
+    close_pipe(stderr_pipe);
+    return false;
+  }
 
   std::vector<char*> argv;
   argv.reserve(args.size() + 2);
@@ -437,6 +462,7 @@ bool ChildProcess::start(const std::string& executable, const std::vector<std::s
   const pid_t pid = ::fork();
   if (pid < 0) {
     error = std::string("fork failed: ") + std::strerror(errno);
+    close_pipe(exec_pipe);
     close_pipe(stdin_pipe);
     close_pipe(stdout_pipe);
     close_pipe(stderr_pipe);
@@ -447,8 +473,8 @@ bool ChildProcess::start(const std::string& executable, const std::vector<std::s
     (void)::dup2(stdin_pipe[0], STDIN_FILENO);
     (void)::dup2(stdout_pipe[1], STDOUT_FILENO);
     (void)::dup2(stderr_pipe[1], STDERR_FILENO);
-    const int pipe_fds[6] = {stdin_pipe[0],  stdin_pipe[1],  stdout_pipe[0],
-                             stdout_pipe[1], stderr_pipe[0], stderr_pipe[1]};
+    const int pipe_fds[7] = {stdin_pipe[0],  stdin_pipe[1],  stdout_pipe[0], stdout_pipe[1],
+                             stderr_pipe[0], stderr_pipe[1], exec_pipe[0]};
     for (int fd : pipe_fds) {
       if (fd > STDERR_FILENO) {
         ::close(fd);
@@ -459,16 +485,40 @@ bool ChildProcess::start(const std::string& executable, const std::vector<std::s
     } else {
       ::execv(argv[0], argv.data());
     }
+    const int exec_errno = errno;
     static constexpr char kExecFailed[] =
         "SMEDIA event=fatal message=failed to execute media child\n";
     const ssize_t ignored = ::write(STDERR_FILENO, kExecFailed, sizeof(kExecFailed) - 1);
     (void)ignored;
+    // exec_pipe[1] is close-on-exec, so it is open only on exec failure.
+    const ssize_t reported = ::write(exec_pipe[1], &exec_errno, sizeof(exec_errno));
+    (void)reported;
     ::_exit(127);
   }
+
+  ::close(exec_pipe[1]);
+  int exec_errno = 0;
+  ssize_t report_size = 0;
+  do {
+    report_size = ::read(exec_pipe[0], &exec_errno, sizeof(exec_errno));
+  } while (report_size < 0 && errno == EINTR);
+  ::close(exec_pipe[0]);
 
   ::close(stdin_pipe[0]);
   ::close(stdout_pipe[1]);
   ::close(stderr_pipe[1]);
+
+  if (report_size > 0) {
+    error = std::string("failed to execute '") + executable + "': " + std::strerror(exec_errno);
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    ::close(stdin_pipe[1]);
+    ::close(stdout_pipe[0]);
+    ::close(stderr_pipe[0]);
+    return false;
+  }
+
   (void)::setpgid(pid, pid);
 
   stdin_write_ = stdin_pipe[1];
@@ -743,8 +793,8 @@ bool ChildProcess::started() const {
 }
 
 std::string default_media_child_executable() {
-  if (const char* override_path = std::getenv("SAFE_SENTINEL_MEDIA_CHILD");
-      override_path != nullptr && override_path[0] != '\0') {
+  const std::string override_path = read_env_var("SAFE_SENTINEL_MEDIA_CHILD");
+  if (!override_path.empty()) {
     return override_path;
   }
   namespace fs = std::filesystem;
