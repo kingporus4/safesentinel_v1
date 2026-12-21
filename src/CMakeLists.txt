@@ -30,12 +30,26 @@ sentinel_apply_strict_warnings(sentinel_core)
 sentinel_apply_sanitizers(sentinel_core)
 
 # ---------------------------------------------------------------------------
+# sentinel_media_protocol: pipe wire protocol shared by the supervisor and
+# the isolated media child (no OpenCV or core dependency)
+# ---------------------------------------------------------------------------
+add_library(sentinel_media_protocol STATIC
+  media/wire_format.cpp
+)
+add_library(sentinel::media_protocol ALIAS sentinel_media_protocol)
+target_include_directories(sentinel_media_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+sentinel_apply_strict_warnings(sentinel_media_protocol)
+sentinel_apply_sanitizers(sentinel_media_protocol)
+
+# ---------------------------------------------------------------------------
 # sentinel_media: source-neutral frame model + ingest adapters (Phase 1)
 # ---------------------------------------------------------------------------
 add_library(sentinel_media STATIC
-  media/wire_format.cpp
   media/error_classifier.cpp
   media/frame_sampler.cpp
+  media/child_process.cpp
+  media/process_ffmpeg_source.cpp
+  media/file_source.cpp
   media/test_video_source.cpp
 )
 add_library(sentinel::media ALIAS sentinel_media)
@@ -43,10 +57,33 @@ target_include_directories(sentinel_media PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sentinel_media
   PUBLIC
     sentinel::core
+    sentinel::media_protocol
     opencv_core
 )
 sentinel_apply_strict_warnings(sentinel_media)
 sentinel_apply_sanitizers(sentinel_media)
+
+# ---------------------------------------------------------------------------
+# sentinel-media-child: isolated FFmpeg libav decode child (ADR-001)
+#
+# One process per camera; decodes untrusted bitstreams outside the engine
+# address space and streams BGR24 frames over stdout. Links only the dynamic
+# LGPL FFmpeg libraries (never GPL components).
+# ---------------------------------------------------------------------------
+add_executable(sentinel-media-child
+  media_child/main.cpp
+)
+set_target_properties(sentinel-media-child PROPERTIES OUTPUT_NAME "sentinel-media-child")
+target_link_libraries(sentinel-media-child
+  PRIVATE
+    sentinel::media_protocol
+    FFmpeg::avformat
+    FFmpeg::avcodec
+    FFmpeg::avutil
+    FFmpeg::swscale
+)
+sentinel_apply_strict_warnings(sentinel-media-child)
+sentinel_apply_sanitizers(sentinel-media-child)
 
 # ---------------------------------------------------------------------------
 # sentinel_store: SQLite wrapper + forward-only migrations (Phase 0)
@@ -54,6 +91,7 @@ sentinel_apply_sanitizers(sentinel_media)
 add_library(sentinel_store STATIC
   store/sqlite.cpp
   store/migrations.cpp
+  store/health_repo.cpp
 )
 add_library(sentinel::store ALIAS sentinel_store)
 target_link_libraries(sentinel_store
@@ -66,15 +104,19 @@ sentinel_apply_strict_warnings(sentinel_store)
 sentinel_apply_sanitizers(sentinel_store)
 
 # ---------------------------------------------------------------------------
-# sentinel_app: CLI parsing + validate-config command (Phase 0)
+# sentinel_app: CLI parsing + validate-config command (Phase 0) and the
+# stream health observability bridge (Phase 1)
 # ---------------------------------------------------------------------------
 add_library(sentinel_app STATIC
   app/cli.cpp
+  app/stream_health.cpp
 )
 add_library(sentinel::app ALIAS sentinel_app)
 target_link_libraries(sentinel_app
   PUBLIC
     sentinel::core
+    sentinel::media
+    sentinel::store
 )
 sentinel_apply_strict_warnings(sentinel_app)
 sentinel_apply_sanitizers(sentinel_app)

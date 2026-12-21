@@ -271,10 +271,11 @@ if(WIN32)
     set(_sentinel_ffmpeg_prefix "")
   endif()
   set(_sentinel_ffmpeg_dlls
-    avformat "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avformat-62.dll"
-    avcodec  "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avcodec-62.dll"
-    avutil   "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avutil-60.dll"
-    swscale  "${ffmpeg_prebuilt_SOURCE_DIR}/bin/swscale-9.dll"
+    avformat   "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avformat-62.dll"
+    avcodec    "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avcodec-62.dll"
+    avutil     "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avutil-60.dll"
+    swscale    "${ffmpeg_prebuilt_SOURCE_DIR}/bin/swscale-9.dll"
+    swresample "${ffmpeg_prebuilt_SOURCE_DIR}/bin/swresample-6.dll"
   )
   list(LENGTH _sentinel_ffmpeg_dlls _sentinel_ffmpeg_dlls_len)
   math(EXPR _sentinel_ffmpeg_last "${_sentinel_ffmpeg_dlls_len} - 1")
@@ -298,6 +299,7 @@ if(WIN32)
       "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avcodec-62.dll"
       "${ffmpeg_prebuilt_SOURCE_DIR}/bin/avutil-60.dll"
       "${ffmpeg_prebuilt_SOURCE_DIR}/bin/swscale-9.dll"
+      "${ffmpeg_prebuilt_SOURCE_DIR}/bin/swresample-6.dll"
       "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
     COMMENT "Copying FFmpeg LGPL runtime DLLs"
     VERBATIM

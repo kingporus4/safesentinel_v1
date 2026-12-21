@@ -4,6 +4,11 @@
 /cmake-build-*/
 /compile_commands.json
 
+# Local tooling downloads (RTSP rig: MediaMTX, logs, PID files)
+/.tools/
+/auto.crt
+/auto.key
+
 # Runtime data and secrets (never commit)
 /data/
 *.db
