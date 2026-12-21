@@ -1,0 +1,53 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <iosfwd>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "core/result.hpp"
+
+namespace sentinel::app {
+
+// Process exit codes for the safe-sentinel executable.
+inline constexpr int kExitOk = 0;
+inline constexpr int kExitConfigInvalid = 1;
+inline constexpr int kExitUsage = 2;
+inline constexpr int kExitUnavailable = 3;
+
+enum class Command {
+  run,
+  validate_config,
+  simulate_video,
+  diagnostics,
+  show_version,
+  show_help,
+};
+
+// Parsed command line. Defaults match the foreground developer workflow; the
+// installed service passes explicit --config and --data-dir paths.
+struct CliOptions {
+  Command command = Command::run;
+  std::filesystem::path config_path = "configs/sentinel.json";
+  std::filesystem::path data_dir = "data";
+  std::uint16_t port = 8080;
+  std::filesystem::path config_to_validate;  // validate_config only
+  std::filesystem::path video_path;          // simulate_video only
+};
+
+// Parses arguments excluding argv[0]. Supports "--name value" and
+// "--name=value". Returns ErrorCode::invalid_argument with an actionable
+// message on any usage error.
+core::Result<CliOptions> parse_cli(const std::vector<std::string>& args);
+
+// Help text for --help. Lists the locked Section 6.1 flags and exit codes.
+std::string_view usage_text() noexcept;
+
+// Executes --validate-config: writes the JSON validation report
+// ({ok, errors, warnings}) to `out` and returns kExitOk when the document is
+// valid or kExitConfigInvalid when it is unreadable, unparsable or invalid.
+int run_validate_config(const std::filesystem::path& path, std::ostream& out);
+
+}  // namespace sentinel::app

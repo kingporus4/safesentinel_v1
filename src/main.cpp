@@ -1,0 +1,50 @@
+#include <cstddef>
+#include <exception>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "app/cli.hpp"
+#include "core/version.hpp"
+
+int main(int argc, char** argv) {
+  try {
+    std::vector<std::string> args;
+    if (argc > 1) {
+      args.reserve(static_cast<std::size_t>(argc - 1));
+    }
+    for (int i = 1; i < argc; ++i) {
+      args.emplace_back(argv[i]);
+    }
+
+    const auto parsed = sentinel::app::parse_cli(args);
+    if (!parsed) {
+      std::cerr << "safe-sentinel: " << parsed.error().message << '\n'
+                << "Run 'safe-sentinel --help' for usage.\n";
+      return sentinel::app::kExitUsage;
+    }
+
+    const sentinel::app::CliOptions& options = parsed.value();
+    switch (options.command) {
+      case sentinel::app::Command::show_help:
+        std::cout << sentinel::app::usage_text();
+        return sentinel::app::kExitOk;
+      case sentinel::app::Command::show_version:
+        std::cout << sentinel::core::version::banner() << '\n';
+        return sentinel::app::kExitOk;
+      case sentinel::app::Command::validate_config:
+        return sentinel::app::run_validate_config(options.config_to_validate, std::cout);
+      case sentinel::app::Command::run:
+      case sentinel::app::Command::simulate_video:
+      case sentinel::app::Command::diagnostics:
+        std::cerr << sentinel::core::version::banner() << '\n'
+                  << "safe-sentinel: this Phase 0 foundation build does not include the runtime "
+                     "pipeline yet; available commands are --validate-config, --version and "
+                     "--help.\n";
+        return sentinel::app::kExitUnavailable;
+    }
+  } catch (const std::exception& error) {
+    std::cerr << "safe-sentinel: fatal error: " << error.what() << '\n';
+    return 70;
+  }
+}
