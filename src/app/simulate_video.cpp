@@ -1,10 +1,13 @@
 #include "app/cli.hpp"
 
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -14,19 +17,21 @@
 
 #include <nlohmann/json.hpp>
 
+#include "app/camera_pipeline.hpp"
 #include "app/vision_config.hpp"
 #include "core/config.hpp"
+#include "core/id.hpp"
 #include "core/redact.hpp"
 #include "core/result.hpp"
 #include "media/frame_sampler.hpp"
 #include "media/frame_source.hpp"
 #include "media/process_ffmpeg_source.hpp"
 #include "media/wire_format.hpp"
+#include "rules/rule_engine.hpp"
 #include "track/tracker.hpp"
 #include "vision/detector_model.hpp"
 #include "vision/motion_gate.hpp"
 #include "vision/onnx_runtime_backend.hpp"
-#include "vision/privacy_mask.hpp"
 
 namespace sentinel::app {
 namespace {
@@ -36,6 +41,9 @@ using nlohmann::ordered_json;
 constexpr int kMediaOnlyWidth = 640;
 constexpr int kMediaOnlyHeight = 360;
 constexpr int kSimulationTimeoutMs = 30000;
+// Deterministic wall-clock origin for offline simulation timestamps so event
+// rows / summaries are reproducible across runs (2026-01-01T00:00:00Z).
+constexpr std::int64_t kSimulationEpochUtcMs = 1767225600000;
 
 ordered_json track_to_json(const sentinel::track::Track& track) {
   ordered_json entry = ordered_json::object();
@@ -61,23 +69,44 @@ ordered_json track_to_json(const sentinel::track::Track& track) {
   return entry;
 }
 
-std::optional<VisionPipelineConfig> prepare_vision_config(
+ordered_json event_to_json(const rules::RuleEvent& event) {
+  ordered_json entry = ordered_json::object();
+  entry["kind"] = std::string(rules::to_string(event.kind));
+  entry["event_id"] = event.event_id;
+  entry["rule_id"] = event.rule_id;
+  entry["rule_name"] = event.rule_name;
+  entry["rule_type"] = event.rule_type;
+  entry["zone_id"] = event.zone_id;
+  entry["severity"] = std::string(rules::to_string(event.severity));
+  entry["score"] = event.score;
+  entry["reason"] = event.reason;
+  entry["metrics"] = event.metrics;
+  entry["track_ids"] = event.track_ids;
+  entry["rule_version"] = event.rule_version;
+  entry["started_mono_ms"] = event.started_mono_ms;
+  entry["started_utc_ms"] = event.started_utc_ms;
+  entry["updated_utc_ms"] = event.updated_utc_ms;
+  entry["hits"] = event.hits;
+  return entry;
+}
+
+std::shared_ptr<VisionPipelineConfig> prepare_vision_config(
     const std::filesystem::path& config_path, const std::filesystem::path& data_dir,
     ordered_json& summary) {
   const core::Result<nlohmann::json> loaded = core::config::load_and_validate(config_path);
   if (!loaded) {
     summary["error"] = core::redact::text(loaded.error().describe());
-    return std::nullopt;
+    return nullptr;
   }
   core::Result<VisionPipelineConfig> parsed = parse_vision_pipeline_config(loaded.value());
   if (!parsed) {
     summary["error"] =
         "invalid configuration: " + core::redact::text(parsed.error().describe());
-    return std::nullopt;
+    return nullptr;
   }
-  VisionPipelineConfig config = std::move(parsed.value());
-  if (config.model.model_path.is_relative()) {
-    const std::filesystem::path relative = config.model.model_path;
+  auto config = std::make_shared<VisionPipelineConfig>(std::move(parsed.value()));
+  if (config->model.model_path.is_relative()) {
+    const std::filesystem::path relative = config->model.model_path;
     std::vector<std::filesystem::path> candidates;
     candidates.push_back(relative);
     if (!data_dir.empty()) {
@@ -87,7 +116,7 @@ std::optional<VisionPipelineConfig> prepare_vision_config(
     for (const auto& candidate : candidates) {
       std::error_code ec;
       if (std::filesystem::exists(candidate, ec)) {
-        config.model.model_path = candidate;
+        config->model.model_path = candidate;
         break;
       }
     }
@@ -112,7 +141,7 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
   summary["vision"] = false;
 
   const bool vision_mode = !config_path.empty() && std::filesystem::exists(config_path);
-  std::optional<VisionPipelineConfig> vision_config;
+  std::shared_ptr<VisionPipelineConfig> vision_config;
   if (vision_mode) {
     std::error_code ignored;
     if (!std::filesystem::is_regular_file(config_path, ignored)) {
@@ -121,7 +150,7 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
       return kExitConfigInvalid;
     }
     vision_config = prepare_vision_config(config_path, data_dir, summary);
-    if (!vision_config.has_value()) {
+    if (!vision_config) {
       out << summary.dump(2) << '\n';
       return kExitConfigInvalid;
     }
@@ -139,24 +168,30 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
   std::uint64_t frames_evidence = 0;
   std::uint64_t decode_errors = 0;
   std::uint64_t reconnects = 0;
+  std::uint64_t backend_decode_errors = 0;
   std::int64_t first_pts_ms = 0;
   std::int64_t last_pts_ms = 0;
   bool have_pts = false;
-  std::uint64_t detector_runs = 0;
-  std::uint64_t gate_skips = 0;
-  std::uint64_t detections_total = 0;
-  std::uint64_t backend_decode_errors = 0;
-  std::uint64_t lighting_events = 0;
+  std::int64_t last_analysis_timeline_ms = 0;
   std::shared_ptr<vision::DetectorModel> model;
   std::unique_ptr<vision::OnnxRuntimeBackend> backend;
-  std::unique_ptr<vision::MotionGate> gate;
-  std::unique_ptr<sentinel::track::Tracker> tracker;
-  std::vector<vision::PrivacyMaskDefinition> privacy_masks;
+  std::unique_ptr<CameraPipeline> pipeline;
+  std::vector<rules::RuleEvent> all_events;
   std::string error;
   bool ok = false;
 
   try {
-    if (vision_config.has_value()) {
+    auto simulation_clock = std::make_shared<std::atomic<std::int64_t>>(kSimulationEpochUtcMs);
+    if (vision_config) {
+      auto id_counter = std::make_shared<std::uint64_t>(0);
+      vision_config->event_id_factory = [simulation_clock, id_counter]() {
+        std::array<std::uint8_t, core::Ulid::kRandomBytes> random{};
+        const std::uint64_t value = ++(*id_counter);
+        for (std::size_t i = 0; i < random.size(); ++i) {
+          random[i] = static_cast<std::uint8_t>((value >> ((i % 8) * 8)) & 0xffU);
+        }
+        return "evt_" + core::Ulid::from_parts(simulation_clock->load(), random).to_string();
+      };
       auto loaded_model =
           vision::DetectorModel::load(vision_config->model, vision_config->model_options);
       if (!loaded_model) {
@@ -164,25 +199,20 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
       } else {
         model = loaded_model.value();
         backend = std::make_unique<vision::OnnxRuntimeBackend>(model);
-        gate = std::make_unique<vision::MotionGate>(vision_config->motion_gate,
-                                                    vision_config->zone_polygons);
-        tracker = std::make_unique<sentinel::track::Tracker>(vision_config->tracker,
-                                                             vision_config->zones);
-        privacy_masks = vision_config->privacy_masks;
+        pipeline = std::make_unique<CameraPipeline>(vision_config);
       }
     }
-    const bool model_ready = !vision_config.has_value() || backend != nullptr;
+    const bool model_ready = !vision_config || pipeline != nullptr;
     if (model_ready) {
-      // Phase 2 offline simulation: decode through the isolated media child,
-      // sample analysis/evidence frames, then run privacy masks -> motion gate
-      // -> detector -> tracker. Without a config file only decoding + sampling
-      // run (media-only summary).
+      // Offline simulation: decode through the isolated media child, sample
+      // analysis/evidence frames, then run the shared CameraPipeline
+      // (privacy -> motion gate -> detector -> tracker -> rule engine).
       media::FrameSampler sampler(analysis_fps, evidence_fps);
       media::ProcessFfmpegOptions options;
       options.input = video_path.string();
       options.rtsp = false;
-      options.width = vision_config.has_value() ? vision_config->stream_width : kMediaOnlyWidth;
-      options.height = vision_config.has_value() ? vision_config->stream_height : kMediaOnlyHeight;
+      options.width = vision_config ? vision_config->stream_width : kMediaOnlyWidth;
+      options.height = vision_config ? vision_config->stream_height : kMediaOnlyHeight;
       options.pace_realtime = false;
       options.loop = false;
       options.stall_timeout_ms = 5000;
@@ -215,31 +245,25 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
             const media::FrameSelection selection = sampler.select(frame);
             if (selection.analysis) {
               ++frames_analyzed;
-              if (backend != nullptr) {
+              if (pipeline != nullptr) {
                 // Deterministic stream timeline for offline simulation.
                 const std::int64_t timeline_ms =
                     frame.pts_ms != media::wire::kUnknownPtsMs ? frame.pts_ms
                                                                : frame.recv_mono_ms;
-                bool needs_mask = false;
-                for (const auto& mask : privacy_masks) {
-                  if (mask.exclude_from_analysis && mask.polygon.size() >= 3) {
-                    needs_mask = true;
-                    break;
-                  }
+                last_analysis_timeline_ms = timeline_ms;
+                const std::int64_t wall_ms = kSimulationEpochUtcMs + timeline_ms;
+                simulation_clock->store(wall_ms);
+                const CameraPipeline::PreparedFrame prepared =
+                    pipeline->prepare(frame.bgr, timeline_ms);
+                if (prepared.decision.run_detector) {
+                  const std::vector<vision::Detection> detections =
+                      backend->detect(prepared.analysis);
+                  pipeline->apply_detections(detections, timeline_ms);
                 }
-                const cv::Mat analysis =
-                    needs_mask ? vision::privacy_masked_copy(frame.bgr, privacy_masks,
-                                                             vision::PrivacyMaskStage::analysis)
-                               : frame.bgr;
-                const vision::GateDecision decision = gate->evaluate(analysis, timeline_ms);
-                if (!decision.run_detector) {
-                  ++gate_skips;
-                } else {
-                  ++detector_runs;
-                  const std::vector<vision::Detection> detections = backend->detect(analysis);
-                  detections_total += detections.size();
-                  tracker->update(detections, timeline_ms);
-                }
+                std::vector<rules::RuleEvent> events =
+                    pipeline->evaluate_rules(timeline_ms, wall_ms);
+                all_events.insert(all_events.end(), std::make_move_iterator(events.begin()),
+                                  std::make_move_iterator(events.end()));
               }
             }
             if (selection.evidence) {
@@ -268,6 +292,14 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
         if (!ok && error.empty()) {
           error = health.last_error;
         }
+        if (pipeline != nullptr) {
+          const std::int64_t finish_wall_ms = kSimulationEpochUtcMs + last_analysis_timeline_ms;
+          simulation_clock->store(finish_wall_ms);
+          std::vector<rules::RuleEvent> events =
+              pipeline->finish(last_analysis_timeline_ms, finish_wall_ms);
+          all_events.insert(all_events.end(), std::make_move_iterator(events.begin()),
+                            std::make_move_iterator(events.end()));
+        }
         source.stop();
       }
     }
@@ -277,9 +309,6 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
 
   if (backend != nullptr) {
     backend_decode_errors = backend->decode_errors();
-  }
-  if (gate != nullptr) {
-    lighting_events = gate->lighting_events();
   }
 
   summary["ok"] = ok;
@@ -293,16 +322,17 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
     summary["last_pts_ms"] = last_pts_ms;
   }
   if (vision_mode) {
-    summary["detector_runs"] = detector_runs;
-    summary["gate_skips"] = gate_skips;
-    summary["detections_total"] = detections_total;
+    summary["detector_runs"] = pipeline != nullptr ? pipeline->stats().detector_runs : 0;
+    summary["gate_skips"] = pipeline != nullptr ? pipeline->stats().gate_skips : 0;
+    summary["detections_total"] = pipeline != nullptr ? pipeline->stats().detections_total : 0;
     summary["backend_decode_errors"] = backend_decode_errors;
-    summary["lighting_events"] = lighting_events;
+    summary["lighting_events"] =
+        pipeline != nullptr ? pipeline->motion_gate().lighting_events() : 0;
   }
-  if (tracker != nullptr) {
+  if (pipeline != nullptr) {
     ordered_json tracks_json = ordered_json::array();
     ordered_json zones_json = ordered_json::object();
-    for (const sentinel::track::Track& track : tracker->tracks()) {
+    for (const sentinel::track::Track& track : pipeline->tracker().tracks()) {
       tracks_json.push_back(track_to_json(track));
       for (const auto& [zone_id, info] : track.zone_dwell) {
         auto& zone_entry = zones_json[zone_id];
@@ -310,8 +340,7 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
           zone_entry = ordered_json{{"max_dwell_seconds", 0.0},
                                     {"track_ids", ordered_json::array()}};
         }
-        if (info.max_dwell_seconds >
-            zone_entry.at("max_dwell_seconds").get<double>()) {
+        if (info.max_dwell_seconds > zone_entry.at("max_dwell_seconds").get<double>()) {
           zone_entry["max_dwell_seconds"] = info.max_dwell_seconds;
         }
         bool present = false;
@@ -328,10 +357,14 @@ int run_simulate_video(const std::filesystem::path& video_path, std::ostream& ou
     }
     summary["tracks"] = std::move(tracks_json);
     summary["zones"] = std::move(zones_json);
+    ordered_json events_json = ordered_json::array();
+    for (const rules::RuleEvent& event : all_events) {
+      events_json.push_back(event_to_json(event));
+    }
+    summary["events"] = std::move(events_json);
   }
   if (!ok) {
-    summary["error"] =
-        core::redact::text(error.empty() ? "video simulation failed" : error);
+    summary["error"] = core::redact::text(error.empty() ? "video simulation failed" : error);
   }
   out << summary.dump(2) << '\n';
   return ok ? kExitOk : kExitStartupFailed;

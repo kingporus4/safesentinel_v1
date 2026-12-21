@@ -54,6 +54,8 @@ struct AnchorPoint {
 struct ZoneDwell {
   bool inside = false;                // anchor currently inside the zone
   std::int64_t entered_mono_ms = 0;   // monotonic entry timestamp of the current visit
+  float entry_anchor_x = 0.0F;        // anchor at entry (for displacement checks)
+  float entry_anchor_y = 0.0F;
   double dwell_seconds = 0.0;         // current visit dwell (0 when outside)
   double max_dwell_seconds = 0.0;     // longest completed/current visit
 };

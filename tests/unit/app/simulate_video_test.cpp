@@ -90,7 +90,19 @@ json tiny_vision_config(bool motion_gate_enabled) {
   camera["zones"] = json::array({json{{"id", "right_bay"},
                                       {"name", "Right bay"},
                                       {"polygon", square(0.4F, 0.3F, 0.9F, 0.9F)}}});
-  camera["rules"] = json::array();
+  camera["rules"] = json::array({json{
+      {"id", "r_after_hours"},
+      {"name", "After-hours presence"},
+      {"type", "zone_presence"},
+      {"enabled", true},
+      {"severity", "high"},
+      {"zones", json::array({"right_bay"})},
+      {"target_classes", json::array({"person"})},
+      {"schedule", "always"},
+      {"params", json{{"min_dwell_seconds", 0.0}}},
+      {"persistence", json{{"min_hits", 2}, {"window_seconds", 2.0}, {"release_seconds", 1.5}}},
+      {"cooldown", json{{"seconds", 60}, {"scope", "zone"}}},
+      {"notify", json::array()}}});
   camera["privacy_masks"] = json::array({json{{"id", "right_mask"},
                                              {"polygon", square(0.4F, 0.3F, 0.9F, 0.9F)},
                                              {"exclude_from_analysis", true},
@@ -238,6 +250,35 @@ TEST(SimulateVideoTest, TinyModelVisionPipelineYieldsTracksAndZoneDwell) {
   const auto& zone = summary.at("zones").at("right_bay");
   EXPECT_NEAR(zone.at("max_dwell_seconds").get<double>(), 1.0, 1e-6);
   EXPECT_EQ(zone.at("track_ids").size(), 2U);
+
+  // Deterministic rule event lifecycle (confirmed at t=1000 ms, closed at end).
+  ASSERT_TRUE(summary.contains("events"));
+  const json& events = summary.at("events");
+  ASSERT_EQ(events.size(), 2U) << events.dump();
+  const json& confirmed = events.at(0);
+  const json& closed = events.at(1);
+  EXPECT_EQ(confirmed.at("kind"), "confirmed");
+  EXPECT_EQ(confirmed.at("rule_id"), "r_after_hours");
+  EXPECT_EQ(confirmed.at("rule_name"), "After-hours presence");
+  EXPECT_EQ(confirmed.at("rule_type"), "zone_presence");
+  EXPECT_EQ(confirmed.at("zone_id"), "right_bay");
+  EXPECT_EQ(confirmed.at("severity"), "high");
+  EXPECT_EQ(confirmed.at("started_mono_ms"), 1000);
+  EXPECT_EQ(confirmed.at("hits"), 2);
+  EXPECT_EQ(confirmed.at("track_ids"), (json::array({1})));
+  EXPECT_NEAR(confirmed.at("metrics").at("dwell_seconds").get<double>(), 1.0, 1e-6);
+  EXPECT_EQ(confirmed.at("event_id").get<std::string>().rfind("evt_", 0), 0U);
+  EXPECT_EQ(closed.at("kind"), "closed");
+  EXPECT_EQ(closed.at("event_id"), confirmed.at("event_id"));
+  EXPECT_EQ(closed.at("updated_utc_ms"), confirmed.at("updated_utc_ms"));
+
+  // The same input produces identical events (deterministic ids & metrics).
+  std::ostringstream second_out;
+  const int second_exit = sentinel::app::run_simulate_video(
+      fixture_video(), second_out, 3.0, 5.0, config_file.path(), {});
+  ASSERT_EQ(second_exit, sentinel::app::kExitOk);
+  const json second_summary = parse_summary(second_out.str());
+  EXPECT_EQ(second_summary.at("events"), events);
 }
 
 TEST(SimulateVideoTest, MotionGatePartitionsAnalysisFrames) {

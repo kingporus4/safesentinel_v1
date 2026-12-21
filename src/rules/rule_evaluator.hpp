@@ -16,6 +16,9 @@ struct RuleContext;
 struct RuleSignal {
   bool matched = false;
   std::string subject_key;
+  // Zone associated with the signal (used for zone-scoped cooldowns and the
+  // events.zone_id column); empty when the rule is not zone-bound.
+  std::string zone_id;
   nlohmann::json metrics = nlohmann::json::object();
   std::string reason;
 };

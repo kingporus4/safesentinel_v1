@@ -5,10 +5,16 @@
 #include <exception>
 #include <string>
 #include <utility>
+#include <vector>
 
+#include "app/camera_pipeline.hpp"
 #include "app/stream_health.hpp"
 #include "core/env.hpp"
+#include "core/result.hpp"
+#include "core/time.hpp"
+#include "media/frame_sampler.hpp"
 #include "media/frame_source.hpp"
+#include "rules/rule_engine.hpp"
 
 namespace sentinel::app {
 namespace {
@@ -138,13 +144,145 @@ void CameraRunner::run() {
     }
 
     reporter.update(source.health());
-    while (!stop_requested_.load(std::memory_order_relaxed)) {
-      media::Frame frame;
-      (void)source.read(frame, 100);
-      const media::SourceHealth health = source.health();
-      reporter.update(health);
-      if (health.state == media::SourceState::stopped) {
-        break;
+    if (options_.pipeline_config != nullptr) {
+      // Phase 3 analysis loop: sampled frames -> privacy masks -> motion gate
+      // -> async InferenceService -> tracker -> rule engine -> events.
+      const VisionPipelineConfig& pipeline_config = *options_.pipeline_config;
+      auto pipeline = std::make_unique<CameraPipeline>(options_.pipeline_config, metrics_);
+      media::FrameSampler sampler(pipeline_config.analysis_fps, pipeline_config.evidence_fps);
+      bool inference_in_flight = false;
+      std::uint64_t analysis_seq = 0;
+      std::int64_t last_timeline_ms = 0;
+      const core::MetricLabels labels{{"camera_id", config_.id}};
+
+      const auto drain_inference = [&]() {
+        if (options_.inference_router == nullptr) {
+          return;
+        }
+        for (vision::InferenceResult& result : options_.inference_router->drain(config_.id)) {
+          inference_in_flight = false;
+          if (result.failed) {
+            metrics_->increment("inference_failures", labels, 1);
+            if (logger_ != nullptr) {
+              logger_->warn("vision", "inference failed",
+                            {{"camera_id", config_.id}, {"detail", result.error}});
+            }
+            continue;
+          }
+          pipeline->apply_detections(result.detections, result.timestamp_mono_ms);
+        }
+      };
+      const auto persist_events = [&](const std::vector<rules::RuleEvent>& events,
+                                      std::int64_t wall_ms) {
+        if (events.empty()) {
+          return;
+        }
+        const std::string utc_text = core::format_utc_ms(wall_ms);
+        for (const rules::RuleEvent& event : events) {
+          if (logger_ != nullptr) {
+            logger_->info("rules", "rule event",
+                          {{"camera_id", config_.id},
+                           {"event_id", event.event_id},
+                           {"rule_id", event.rule_id},
+                           {"kind", std::string(rules::to_string(event.kind))},
+                           {"zone_id", event.zone_id},
+                           {"severity", std::string(rules::to_string(event.severity))}});
+          }
+          if (options_.event_repo == nullptr) {
+            continue;
+          }
+          const std::string subjects_json =
+              nlohmann::json{{"track_ids", event.track_ids}}.dump();
+          core::Status status = core::Status::success();
+          switch (event.kind) {
+            case rules::RuleEventKind::confirmed: {
+              store::EventRecord record;
+              record.id = event.event_id;
+              record.camera_id = event.camera_id.empty() ? config_.id : event.camera_id;
+              if (!event.zone_id.empty()) {
+                record.zone_id = event.zone_id;
+              }
+              record.rule_id = event.rule_id;
+              record.rule_name = event.rule_name;
+              record.rule_type = event.rule_type;
+              record.severity = std::string(rules::to_string(event.severity));
+              record.event_state = "active";
+              record.score = event.score;
+              record.reason = event.reason;
+              record.started_at_utc = core::format_utc_ms(event.started_utc_ms);
+              record.subjects_json = subjects_json;
+              record.metrics_json = event.metrics.dump();
+              record.model_id = pipeline_config.model.model_id;
+              record.created_at_utc = utc_text;
+              record.updated_at_utc = utc_text;
+              status = options_.event_repo->insert(record);
+              break;
+            }
+            case rules::RuleEventKind::updated:
+              status = options_.event_repo->update_progress(
+                  event.event_id, std::string(rules::to_string(event.severity)),
+                  std::optional<double>(event.score), event.reason, event.metrics.dump(),
+                  subjects_json, utc_text);
+              break;
+            case rules::RuleEventKind::closed:
+              status = options_.event_repo->close(event.event_id, utc_text);
+              break;
+          }
+          if (!status && logger_ != nullptr) {
+            logger_->warn("rules", "failed to persist rule event",
+                          {{"camera_id", config_.id},
+                           {"event_id", event.event_id},
+                           {"error_code", std::string(core::to_string(status.error().code))},
+                           {"detail", status.error().describe()}});
+          }
+        }
+      };
+
+      while (!stop_requested_.load(std::memory_order_relaxed)) {
+        media::Frame frame;
+        const bool got_frame = source.read(frame, 100);
+        drain_inference();
+        if (got_frame) {
+          const media::FrameSelection selection = sampler.select(frame);
+          if (selection.analysis) {
+            const std::int64_t timeline_ms = frame.recv_mono_ms;
+            last_timeline_ms = timeline_ms;
+            const CameraPipeline::PreparedFrame prepared =
+                pipeline->prepare(frame.bgr, timeline_ms);
+            if (prepared.decision.run_detector && !inference_in_flight &&
+                options_.inference_service != nullptr) {
+              vision::InferenceRequest request;
+              request.camera_id = config_.id;
+              request.frame_seq = ++analysis_seq;
+              request.frame = prepared.analysis;
+              request.timestamp_mono_ms = timeline_ms;
+              if (options_.inference_service->submit(std::move(request))) {
+                inference_in_flight = true;
+              }
+            }
+            const std::int64_t wall_ms = core::utc_now_ms();
+            const std::vector<rules::RuleEvent> events =
+                pipeline->evaluate_rules(timeline_ms, wall_ms);
+            persist_events(events, wall_ms);
+          }
+        }
+        const media::SourceHealth health = source.health();
+        reporter.update(health);
+        if (health.state == media::SourceState::stopped) {
+          break;
+        }
+      }
+      const std::int64_t wall_ms = core::utc_now_ms();
+      persist_events(pipeline->finish(last_timeline_ms, wall_ms), wall_ms);
+    } else {
+      while (!stop_requested_.load(std::memory_order_relaxed)) {
+        media::Frame frame;
+        (void)source.read(frame, 100);
+        const media::SourceHealth health = source.health();
+        reporter.update(health);
+        if (health.state == media::SourceState::stopped) {
+          break;
+        }
       }
     }
     source.stop();

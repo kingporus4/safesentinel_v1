@@ -1,5 +1,7 @@
 #include "core/config.hpp"
 
+#include "core/time.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -216,12 +218,20 @@ class SemanticValidator {
     const Json& runtime = document.at("runtime");
     const Json& channels = document.at("alert_channels");
 
+    validate_timezone(document.at("site").at("timezone").get<std::string>(), "/site/timezone");
     validate_shifts(document.at("site"));
     const ScheduleIds schedule_ids = validate_schedules(document.at("schedules"));
     const ModelClasses model_classes = validate_models(document.at("models"));
     validate_runtime(runtime, model_classes);
     validate_channels(channels, schedule_ids);
     validate_cameras(document.at("cameras"), runtime, model_classes, schedule_ids, channels);
+  }
+
+  void validate_timezone(const std::string& timezone, const std::string& path) {
+    if (!core::is_valid_iana_timezone(timezone)) {
+      report_.add_error(path, "invalid_timezone",
+                        "unknown IANA timezone '" + timezone + "'");
+    }
   }
 
  private:
@@ -312,6 +322,8 @@ class SemanticValidator {
         report_.add_error(append_path(path, "id"), "reserved_id",
                           "schedule id 'always' is reserved and cannot be defined");
       }
+      validate_timezone(schedule.at("timezone").get<std::string>(),
+                        append_path(path, "timezone"));
       ids.insert(id);
       const bool full_day = schedule.value("full_day", false);
       if (full_day || !schedule.contains("windows")) {

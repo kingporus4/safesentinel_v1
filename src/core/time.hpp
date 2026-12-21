@@ -33,4 +33,8 @@ Result<UtcMs> parse_utc_ms(std::string_view text);
 // Proleptic Gregorian calendar validation (leap years included).
 bool is_valid_date(int year, int month, int day);
 
+// True when `name` is a valid IANA timezone id known to the C++20 chrono tz
+// database (e.g. "Asia/Kolkata", "Europe/Berlin", "UTC").
+bool is_valid_iana_timezone(std::string_view name);
+
 }  // namespace sentinel::core

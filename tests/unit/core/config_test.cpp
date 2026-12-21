@@ -1430,3 +1430,22 @@ TEST(ConfigTest, ReportJsonShapeAndValidatePipeline) {
         << dump_report(semantic);
   }
 }
+
+TEST(ConfigTest, RejectsUnknownIanaTimezones) {
+  {
+    json document = valid_config();
+    document["site"]["timezone"] = "Mars/Phobos";
+    expect_error(document, "/site/timezone", "invalid_timezone");
+  }
+  {
+    json document = valid_config();
+    document["schedules"][0]["timezone"] = "Not/AZone";
+    expect_error(document, "/schedules/0/timezone", "invalid_timezone");
+  }
+  {
+    json document = valid_config();
+    document["site"]["timezone"] = "Europe/Berlin";
+    document["schedules"][0]["timezone"] = "America/New_York";
+    expect_valid(document);
+  }
+}

@@ -49,6 +49,28 @@ sentinel_apply_strict_warnings(sentinel_track)
 sentinel_apply_sanitizers(sentinel_track)
 
 # ---------------------------------------------------------------------------
+# sentinel_rules: rule definitions, evaluators R1-R8, instance state machine
+# and event lifecycle (Phase 3)
+# ---------------------------------------------------------------------------
+add_library(sentinel_rules STATIC
+  rules/rule_types.cpp
+  rules/rule_config.cpp
+  rules/stationary_memory.cpp
+  rules/scoring.cpp
+  rules/evaluators.cpp
+  rules/rule_engine.cpp
+)
+add_library(sentinel::rules ALIAS sentinel_rules)
+target_link_libraries(sentinel_rules
+  PUBLIC
+    sentinel::core
+    sentinel::geom
+    sentinel::track
+)
+sentinel_apply_strict_warnings(sentinel_rules)
+sentinel_apply_sanitizers(sentinel_rules)
+
+# ---------------------------------------------------------------------------
 # sentinel_media_protocol: pipe wire protocol shared by the supervisor and
 # the isolated media child (no OpenCV or core dependency)
 # ---------------------------------------------------------------------------
@@ -88,11 +110,15 @@ sentinel_apply_sanitizers(sentinel_media)
 # ---------------------------------------------------------------------------
 add_library(sentinel_geom STATIC
   geom/polygon.cpp
+  geom/geometry.cpp
+  geom/homography.cpp
+  geom/schedule.cpp
 )
 add_library(sentinel::geom ALIAS sentinel_geom)
 target_include_directories(sentinel_geom PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(sentinel_geom
   PUBLIC
+    sentinel::core
     opencv_core
     opencv_imgproc
 )
@@ -153,6 +179,7 @@ add_library(sentinel_store STATIC
   store/sqlite.cpp
   store/migrations.cpp
   store/health_repo.cpp
+  store/event_repo.cpp
 )
 add_library(sentinel::store ALIAS sentinel_store)
 target_link_libraries(sentinel_store
@@ -170,6 +197,7 @@ sentinel_apply_sanitizers(sentinel_store)
 # ---------------------------------------------------------------------------
 add_library(sentinel_app STATIC
   app/cli.cpp
+  app/camera_pipeline.cpp
   app/camera_runner.cpp
   app/process_signals.cpp
   app/runtime.cpp
@@ -186,6 +214,7 @@ target_link_libraries(sentinel_app
     sentinel::store
     sentinel::track
     sentinel::vision
+    sentinel::rules
 )
 sentinel_apply_strict_warnings(sentinel_app)
 sentinel_apply_sanitizers(sentinel_app)

@@ -17,15 +17,18 @@
 #include "app/cli.hpp"
 #include "core/config.hpp"
 #include "core/metrics.hpp"
+#include "store/event_repo.hpp"
 #include "store/health_repo.hpp"
 #include "store/migrations.hpp"
 #include "store/sqlite.hpp"
+#include "vision/detector_model.hpp"
 
 using nlohmann::json;
 using sentinel::app::Runtime;
 using sentinel::app::RuntimeOptions;
 using sentinel::store::CameraHealthRow;
 using sentinel::store::Database;
+using sentinel::store::EventRepo;
 using sentinel::store::HealthRepo;
 
 namespace {
@@ -34,6 +37,19 @@ std::string fixture_video() {
   return (std::filesystem::path(SENTINEL_SOURCE_DIR) / "tests" / "fixtures" / "video" /
           "sample_160x90_10fps.mp4")
       .string();
+}
+
+std::string tiny_model_path() {
+  return (std::filesystem::path(SENTINEL_SOURCE_DIR) / "tests" / "fixtures" / "models" /
+          "tiny_dfine_contract.onnx")
+      .string();
+}
+
+std::string sha256_of(const std::filesystem::path& path) {
+  std::string error;
+  const std::string hash = sentinel::vision::DetectorModel::sha256_file_hex(path, error);
+  EXPECT_TRUE(error.empty()) << error;
+  return hash;
 }
 
 json example_document() {
@@ -65,6 +81,28 @@ json runtime_config_document(bool with_secret_camera) {
   stream["reconnect_backoff_seconds"] = json::array({0.2});
 
   json document = example;
+  const std::filesystem::path tiny_path = tiny_model_path();
+  document["models"] = json::object();
+  document["models"]["tiny_contract"] = json{
+      {"path", tiny_path.string()},
+      {"sha256", sha256_of(tiny_path)},
+      {"family", "dfine"},
+      {"input_name", "images"},
+      {"input_size", json::array({64, 64})},
+      {"color_order", "rgb"},
+      {"normalization", "scale_0_1"},
+      {"layout", "nchw"},
+      {"dtype", "float32"},
+      {"license", "test-only"},
+      {"class_map", json{{"0", "person"}, {"2", "car"}}}};
+  document["runtime"]["inference"] = json{
+      {"model_id", "tiny_contract"},
+      {"workers", 1},
+      {"intra_op_threads", 1},
+      {"inter_op_threads", 1},
+      {"confidence_threshold", json{{"default", 0.35}}},
+      {"min_box_width_norm", json{{"default", 0.0}}}};
+  document["runtime"]["motion_gate"] = json{{"enabled", false}};
   document["cameras"] = json::array({camera});
   if (with_secret_camera) {
     json secret = camera;
@@ -298,4 +336,76 @@ TEST_F(RuntimeTest, ReportsMissingUrlEnvCameraAsFailedAndKeepsRunning) {
   reader.close();
   runtime.stop();
   EXPECT_FALSE(runtime.running());
+}
+
+TEST_F(RuntimeTest, PersistsRuleEventsThroughPipeline) {
+  json document = runtime_config_document(false);
+  json& camera = document["cameras"][0];
+  camera["zones"] = json::array({json{
+      {"id", "right_bay"},
+      {"name", "Right bay"},
+      {"polygon", json::array({json::array({0.4, 0.3}), json::array({0.9, 0.3}),
+                               json::array({0.9, 0.9}), json::array({0.4, 0.9})})}}});
+  camera["rules"] = json::array({json{
+      {"id", "r_after_hours"},
+      {"name", "After-hours presence"},
+      {"type", "zone_presence"},
+      {"enabled", true},
+      {"severity", "high"},
+      {"zones", json::array({"right_bay"})},
+      {"target_classes", json::array({"person"})},
+      {"schedule", "always"},
+      {"params", json{{"min_dwell_seconds", 0.0}}},
+      {"persistence", json{{"min_hits", 1}, {"window_seconds", 2.0}, {"release_seconds", 1.5}}},
+      {"cooldown", json{{"seconds", 60}, {"scope", "zone"}}},
+      {"notify", json::array()}}});
+  camera["privacy_masks"] = json::array();
+  write_config(document);
+
+  Runtime runtime(options());
+  std::string error;
+  int exit_code = -1;
+  ASSERT_TRUE(runtime.start(error, exit_code)) << error;
+
+  auto opened = Database::open(data_dir_ / "sentinel.db");
+  ASSERT_TRUE(opened.ok()) << opened.error().describe();
+  Database reader = std::move(opened.value());
+  EventRepo events_repo(reader);
+  std::vector<sentinel::store::EventRecord> events;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  while (std::chrono::steady_clock::now() < deadline) {
+    auto listed = events_repo.list_by_camera("cam1");
+    if (listed.ok() && !listed.value().empty()) {
+      events = listed.value();
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  ASSERT_FALSE(events.empty());
+  EXPECT_EQ(events[0].camera_id, "cam1");
+  EXPECT_EQ(events[0].rule_id, "r_after_hours");
+  EXPECT_EQ(events[0].rule_name, "After-hours presence");
+  EXPECT_EQ(events[0].rule_type, "zone_presence");
+  EXPECT_EQ(events[0].zone_id, "right_bay");
+  EXPECT_EQ(events[0].severity, "high");
+  EXPECT_EQ(events[0].event_state, "active");
+  EXPECT_EQ(events[0].model_id, "tiny_contract");
+  ASSERT_TRUE(events[0].reason.has_value());
+  ASSERT_TRUE(events[0].metrics_json.has_value());
+  const json metrics = json::parse(*events[0].metrics_json);
+  EXPECT_TRUE(metrics.contains("dwell_seconds"));
+  EXPECT_TRUE(metrics.contains("zone_id"));
+  reader.close();
+
+  runtime.stop();
+  runtime.stop();
+  auto reopened = Database::open(data_dir_ / "sentinel.db");
+  ASSERT_TRUE(reopened.ok()) << reopened.error().describe();
+  EventRepo final_repo(reopened.value());
+  const auto listed = final_repo.list_by_camera("cam1");
+  ASSERT_TRUE(listed.ok()) << listed.error().describe();
+  ASSERT_FALSE(listed.value().empty());
+  EXPECT_EQ(listed.value()[0].event_state, "closed");
+  ASSERT_TRUE(listed.value()[0].closed_at_utc.has_value());
+  (void)reopened.value().close();
 }

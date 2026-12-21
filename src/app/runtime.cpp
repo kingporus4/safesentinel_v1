@@ -1,8 +1,10 @@
 #include "app/runtime.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -13,16 +15,22 @@
 
 #include "app/camera_runner.hpp"
 #include "app/cli.hpp"
+#include "app/inference_router.hpp"
 #include "app/runtime_config.hpp"
+#include "app/vision_config.hpp"
 #include "core/config.hpp"
 #include "core/env.hpp"
 #include "core/logging.hpp"
 #include "core/redact.hpp"
 #include "core/result.hpp"
 #include "core/version.hpp"
+#include "store/event_repo.hpp"
 #include "store/health_repo.hpp"
 #include "store/migrations.hpp"
 #include "store/sqlite.hpp"
+#include "vision/detector_model.hpp"
+#include "vision/inference.hpp"
+#include "vision/onnx_runtime_backend.hpp"
 
 namespace sentinel::app {
 namespace {
@@ -69,6 +77,28 @@ void write_active_config(const std::filesystem::path& path, const nlohmann::json
   }
 }
 
+// Resolves a relative model path against the working directory, the data
+// directory (packaged layout <data-dir>/models/...) or the config directory.
+void resolve_model_path(VisionPipelineConfig& config, const std::filesystem::path& config_path,
+                        const std::filesystem::path& data_dir) {
+  if (!config.model.model_path.is_relative()) {
+    return;
+  }
+  const std::filesystem::path relative = config.model.model_path;
+  std::vector<std::filesystem::path> candidates{relative};
+  if (!data_dir.empty()) {
+    candidates.push_back(data_dir / relative);
+  }
+  candidates.push_back(config_path.parent_path() / relative);
+  for (const auto& candidate : candidates) {
+    std::error_code ec;
+    if (std::filesystem::exists(candidate, ec)) {
+      config.model.model_path = candidate;
+      return;
+    }
+  }
+}
+
 }  // namespace
 
 struct Runtime::Impl {
@@ -85,8 +115,26 @@ struct Runtime::Impl {
   std::unique_ptr<core::Logger> logger;
   std::unique_ptr<store::Database> db;
   std::unique_ptr<store::HealthRepo> health_repo;
+  std::unique_ptr<store::EventRepo> event_repo;
+  std::unique_ptr<InferenceResultRouter> inference_router;
+  std::vector<std::unique_ptr<vision::InferenceService>> inference_services;
+  std::vector<std::shared_ptr<vision::DetectorModel>> models;
+  std::vector<std::shared_ptr<VisionPipelineConfig>> pipeline_configs;
   std::vector<std::unique_ptr<CameraRunner>> runners;
   bool running = false;
+
+  void release_analysis_resources() {
+    for (auto& service : inference_services) {
+      if (service) {
+        service->stop();
+      }
+    }
+    inference_services.clear();
+    inference_router.reset();
+    event_repo.reset();
+    pipeline_configs.clear();
+    models.clear();
+  }
 
   void fail_start(std::string& error, int& exit_code, int code, std::string message) {
     if (logger != nullptr) {
@@ -96,6 +144,7 @@ struct Runtime::Impl {
     error = std::move(message);
     exit_code = code;
     runners.clear();
+    release_analysis_resources();
     health_repo.reset();
     if (db != nullptr) {
       (void)db->close();
@@ -150,6 +199,22 @@ bool Runtime::start(std::string& error, int& exit_code) {
     return false;
   }
 
+  // Vision + rule pipeline configuration per enabled camera.
+  s.pipeline_configs.clear();
+  for (const CameraRuntimeConfig& camera : runtime_config.value().cameras) {
+    core::Result<VisionPipelineConfig> parsed =
+        parse_vision_pipeline_config(*document, {}, camera.id);
+    if (!parsed) {
+      s.fail_start(error, exit_code, kExitConfigInvalid,
+                   "invalid configuration for camera '" + camera.id +
+                       "': " + parsed.error().describe());
+      return false;
+    }
+    auto pipeline_config = std::make_shared<VisionPipelineConfig>(std::move(parsed.value()));
+    resolve_model_path(*pipeline_config, s.options.config_path, s.options.data_dir);
+    s.pipeline_configs.push_back(std::move(pipeline_config));
+  }
+
   // 2. Data directory layout (Section 7.1).
   std::string layout_error;
   if (!ensure_data_layout(s.options.data_dir, layout_error)) {
@@ -198,22 +263,97 @@ bool Runtime::start(std::string& error, int& exit_code) {
     return false;
   }
   s.health_repo = std::make_unique<store::HealthRepo>(*s.db);
+  s.event_repo = std::make_unique<store::EventRepo>(*s.db);
 
   // 5. Redacted effective config snapshot (best effort).
   write_active_config(s.options.data_dir / "configs" / "active.json", *document, *s.logger);
 
-  // 6. One supervised media source per enabled camera.
+  // 6. Shared detector models + inference services (one per distinct model).
+  s.inference_router = std::make_unique<InferenceResultRouter>();
+  s.inference_services.clear();
+  s.models.clear();
+  std::vector<vision::InferenceService*> camera_services(runtime_config.value().cameras.size(),
+                                                         nullptr);
+  try {
+    std::map<std::string, std::shared_ptr<vision::DetectorModel>> models_by_key;
+    std::map<std::string, vision::InferenceService*> service_by_model;
+    for (std::size_t i = 0; i < runtime_config.value().cameras.size(); ++i) {
+      const VisionPipelineConfig& cfg = *s.pipeline_configs[i];
+      const vision::ModelSpec& spec = cfg.model;
+      if (spec.input_size.size() != 2) {
+        s.fail_start(error, exit_code, kExitStartupFailed,
+                     "invalid model input size for camera '" +
+                         runtime_config.value().cameras[i].id + "'");
+        return false;
+      }
+      const std::string key =
+          spec.model_id + "|" + spec.model_path.string() + "|" + spec.expected_sha256 + "|" +
+          std::string(vision::model_family_name(spec.family)) + "|" +
+          std::to_string(spec.input_size[0]) + "x" + std::to_string(spec.input_size[1]) + "|" +
+          spec.input_name + "|" + std::to_string(static_cast<int>(spec.color_order)) +
+          std::to_string(static_cast<int>(spec.normalization)) +
+          std::to_string(static_cast<int>(spec.layout));
+      std::shared_ptr<vision::DetectorModel> model;
+      const auto model_it = models_by_key.find(key);
+      if (model_it != models_by_key.end()) {
+        model = model_it->second;
+      } else {
+        auto loaded = vision::DetectorModel::load(spec, cfg.model_options);
+        if (!loaded) {
+          s.fail_start(error, exit_code, kExitStartupFailed,
+                       "cannot load detector model for camera '" +
+                           runtime_config.value().cameras[i].id + "': " +
+                           loaded.error().describe());
+          return false;
+        }
+        model = loaded.value();
+        models_by_key.emplace(key, model);
+        s.models.push_back(model);
+      }
+      auto service_it = service_by_model.find(key);
+      if (service_it == service_by_model.end()) {
+        vision::InferenceServiceOptions service_options;
+        service_options.workers = std::max(1, cfg.inference_workers);
+        service_options.max_queue_depth =
+            static_cast<std::size_t>(std::max(1, cfg.inference_max_queue_depth));
+        service_options.metrics = &s.metrics;
+        InferenceResultRouter* router = s.inference_router.get();
+        service_options.on_result = [router](vision::InferenceResult result) {
+          router->push(std::move(result));
+        };
+        auto service = std::make_unique<vision::InferenceService>(
+            [model]() { return std::make_unique<vision::OnnxRuntimeBackend>(model); },
+            std::move(service_options));
+        service->start();
+        vision::InferenceService* raw_service = service.get();
+        s.inference_services.push_back(std::move(service));
+        service_it = service_by_model.emplace(key, raw_service).first;
+      }
+      camera_services[i] = service_it->second;
+    }
+  } catch (const std::exception& ex) {
+    s.fail_start(error, exit_code, kExitStartupFailed,
+                 std::string("cannot start inference service: ") + ex.what());
+    return false;
+  }
+
+  // 7. One supervised media source + analysis pipeline per enabled camera.
   CameraRunnerOptions camera_options;
   camera_options.env_lookup = s.options.env_lookup;
   camera_options.media_child_executable = s.options.media_child_executable;
   camera_options.health_row_interval_ms = 1000;
   camera_options.decode_log_interval_ms = 5000;
   camera_options.graceful_stop_ms = 500;
+  camera_options.inference_router = s.inference_router.get();
 
   s.runners.clear();
   s.runners.reserve(runtime_config.value().cameras.size());
-  for (const CameraRuntimeConfig& camera : runtime_config.value().cameras) {
-    auto runner = std::make_unique<CameraRunner>(camera, camera_options, s.metrics, *s.logger,
+  for (std::size_t i = 0; i < runtime_config.value().cameras.size(); ++i) {
+    camera_options.pipeline_config = s.pipeline_configs[i];
+    camera_options.inference_service = camera_services[i];
+    camera_options.event_repo = s.event_repo.get();
+    auto runner = std::make_unique<CameraRunner>(runtime_config.value().cameras[i],
+                                                 camera_options, s.metrics, *s.logger,
                                                  *s.health_repo);
     runner->start();
     s.runners.push_back(std::move(runner));
@@ -245,6 +385,7 @@ void Runtime::stop() {
     }
   }
   s.runners.clear();
+  s.release_analysis_resources();
 
   if (s.db != nullptr) {
     const core::Status checkpoint = s.db->exec("PRAGMA wal_checkpoint(TRUNCATE)");

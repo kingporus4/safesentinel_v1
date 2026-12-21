@@ -9,7 +9,7 @@ passively in read-only mode, and puts visual evidence behind every alert
 The locked design baseline is
 [`SYSTEM_ARCHITECTURE_AND_PLAN.md`](SYSTEM_ARCHITECTURE_AND_PLAN.md) (v1.2).
 
-## Status: Phase 2 - Vision, Motion Gate, Inference, Tracking
+## Status: Phase 3 - Geometry, Schedules, Rule Engine
 
 Implemented and covered by tests:
 
@@ -107,16 +107,54 @@ Implemented and covered by tests:
     `frames_dropped` metrics.
   - Reference benchmark harness `sentinel-vision-bench` and dev-hardware report
     in `docs/benchmarks/phase2-dev-hardware.md`.
+- Geometry, schedules and rules (Phase 3):
+  - `sentinel::geom`: anchor extraction, segment intersection and direction-side
+    line crossing, allowed-heading tolerance checks, 4-point DLT homography
+    (ground-plane projection, metric distance, reprojection error), polygon
+    primitives, and a timezone-aware `Schedule` evaluator (overnight windows,
+    start-day `days` semantics, inclusive start/exclusive end boundaries,
+    `include_dates`/`exclude_dates`, `full_day`, `site_holidays` calendar
+    `exclude`/`include_only` modes, DST spring-forward gaps skipped and
+    fall-back ambiguous times matching once). Config validation rejects unknown
+    IANA timezones.
+  - `sentinel::rules`: R1-R8 definitions and JSON parsing with Section 8.6
+    defaults, typed parameter families, `rule_version` hashes, fused score
+    (`s_conf`/`s_persist`/baseline sub-score), and evaluators for
+    `zone_presence`, `loitering`, `stationary` (with per-zone/class
+    `StationaryMemory` track-break continuation), `wrong_direction`, `proximity`
+    (near-miss pairs with lost-track grace), `crowding`, `line_crossing` and a
+    `baseline_anomaly` hook ready for the Phase 6 baseline layer.
+  - `RuleEngine` instance state machine (IDLE -> CANDIDATE -> ACTIVE ->
+    COOLDOWN) with persistence hit windows, release grace, subject/zone/rule
+    cooldown scopes, severity escalation after `escalate_after_seconds`,
+    schedule gating, monotonic-clock state (wall-clock jumps never shorten
+    cooldowns or dwell), throttled active updates and clean shutdown close.
+  - `EventRepo`: event insert, progress update and close over the `events`
+    table (SQLite WAL).
+  - Shared `CameraPipeline` (privacy masks -> motion gate -> tracker -> rule
+    engine) used by both `--simulate-video` and `run`.
+- Runtime `run` now wired end-to-end: per-camera thread decodes -> `FrameSampler`
+  -> analysis privacy masks -> `MotionGate` -> shared `InferenceService`
+  (per-model worker pools, newest-frame replacement, one request in flight per
+  camera) -> `Tracker` -> `RuleEngine` -> `EventRepo` rows plus structured
+  `rules` logs and metrics (`frames_analyzed`, `detector_runs`,
+  `frames_dropped`, `tracks_active`, `events_confirmed_total`,
+  `detect_latency_ms`). A missing/corrupt detector model fails startup instead
+  of running blind. `--simulate-video --config` emits a deterministic `events`
+  array (confirmed/updated/closed, ULID ids from a synthetic epoch) alongside
+  `tracks` and `zones`.
 
 Not yet implemented:
 
-- Wiring the vision pipeline into the long-running `run` supervisor (currently
-  `run` performs ingest + health reporting only; the vision pipeline runs via
-  `--simulate-video`), plus config hot-reload.
-- Geometry/schedules, rule engine, baseline, evidence clips, alert delivery,
-  embedded HTTP API/Web UI (Phases 3-8). `--diagnostics` still exits with code 3.
-- Phase 2 gate leftovers: T1-like mini-PC benchmark and tuning, 24 h
-  real-footage gate/threshold review.
+- Phase 4/5: evidence ring buffer, snapshots and clip encoding, alert outbox
+  delivery, embedded HTTP API/Web UI. `--diagnostics` still exits with code 3.
+- Phase 6 baseline layer: statistical accumulators feeding the R8
+  `baseline_anomaly` evaluator are not wired yet (the engine accepts synthetic
+  `BaselineEvaluation` inputs and the evaluator is unit-tested).
+- Phase 2/3 gate leftovers: T1-like mini-PC benchmark and tuning, 24 h
+  real-footage threshold review, rule-state persistence across process
+  restarts (active rows are closed on clean stop; crash recovery of active rows
+  lands with the event/evidence service in Phase 4).
 - Phase 1 packaging smoke (Windows MSI / Linux `.deb` prototypes and service
   install on clean VMs).
 
@@ -189,14 +227,15 @@ build\windows-mingw-debug\bin\safe-sentinel.exe --validate-config configs\sentin
 
 `--simulate-video <path>` decodes the recorded file and prints a JSON summary.
 Without a config it only decodes and samples (media-only summary). When
-`--config` points at an existing site config, the Phase 2 vision pipeline runs
+`--config` points at an existing site config, the shared `CameraPipeline` runs
 on the sampled analysis frames: privacy masks (analysis stage) -> motion gate
 -> detector (`runtime.inference.model_id`; the model path is resolved relative
 to the working directory, `--data-dir`, or the config directory) -> tracker ->
-zone dwell. The summary then also includes `tracks`, `zones`, `detector_runs`,
-`gate_skips`, `detections_total`, `backend_decode_errors` and
-`lighting_events`. The camera `stream.url` is ignored in simulation; the file
-argument is the source.
+rule engine -> zone dwell. The summary then also includes `tracks`, `zones`,
+`events` (confirmed/updated/closed with deterministic ids from a synthetic
+epoch), `detector_runs`, `gate_skips`, `detections_total`,
+`backend_decode_errors` and `lighting_events`. The camera `stream.url` is
+ignored in simulation; the file argument is the source.
 
 ```powershell
 # export the default model first: python tools/export_models.py
@@ -210,11 +249,13 @@ build\windows-mingw-release\bin\safe-sentinel.exe --simulate-video tests\fixture
 ```
 
 With no action flag, `safe-sentinel --config <path> --data-dir <path>` runs the
-minimal ingestion runtime until SIGINT/SIGTERM (`--port` is reserved for the
-HTTP UI, Phase 5):
+ingestion runtime until SIGINT/SIGTERM (`--port` is reserved for the HTTP UI,
+Phase 5):
 
 - validates the site config (invalid/unreadable config prints the JSON
   validation report and exits `1`);
+- loads the detector model(s) and fails startup with a clear error when a model
+  is missing or its SHA-256 does not match;
 - creates the data directory layout and opens `<data-dir>/sentinel.db`
   (migrations + `quick_check`);
 - writes the redacted effective config to `<data-dir>/configs/active.json`;
@@ -223,10 +264,15 @@ HTTP UI, Phase 5):
   anything else is treated as a looped, real-time paced recorded file. A
   missing `url_env` variable marks that camera `failed` without stopping other
   cameras;
+- per camera: sampled analysis frames go through analysis privacy masks, the
+  motion gate, the shared inference worker pool, the tracker and the rule
+  engine; confirmed/updated/closed rule events are persisted to the `events`
+  table and logged as structured `rules` records;
 - updates `camera_health`, per-camera metrics and JSON logs in
   `<data-dir>/logs/sentinel.log`;
-- on stop, joins camera threads, flushes final health rows, checkpoints the WAL
-  and closes the database.
+- on stop, joins camera threads (closing active rule events), stops the
+  inference workers, flushes final health rows, checkpoints the WAL and closes
+  the database.
 
 `sentinel-media-child` must sit next to `safe-sentinel` in `bin/` (or be
 overridden with `SAFE_SENTINEL_MEDIA_CHILD`). `--diagnostics` still prints a
@@ -347,16 +393,19 @@ docs/adr/     architecture decision records
 licenses/     third-party license texts
 models/       model manifest (binaries excluded; fetch/export with checksum)
 src/core/     foundational utilities (result, time, ids, crypto, logging, config)
-src/store/    SQLite wrapper, migrations, HealthRepo (camera_health)
-src/app/      CLI, validate-config, StreamHealthReporter, runtime, --simulate-video
+src/store/    SQLite wrapper, migrations, HealthRepo, EventRepo
+src/app/      CLI, validate-config, StreamHealthReporter, runtime, CameraPipeline,
+              vision/rule config parsing, --simulate-video
 src/media/    IFrameSource contract, SSFR wire format, ChildProcess, FrameSampler,
               ProcessFfmpegSource, FileSource, TestVideoSource, error classifier
 src/media_child/  isolated FFmpeg libav decode child executable
 src/vision/   preprocessing, model adapters, DetectorModel, OnnxRuntimeBackend,
               motion gate, privacy masks, InferenceService
 src/track/    Kalman filter, Hungarian assignment, ByteTrack-lite tracker
-src/geom/     polygon primitives (expanded with directions/homography in Phase 3)
-src/rules/    rule definitions, engine, evaluators, scoring
+src/geom/     polygons, anchor/line/direction geometry, homography, timezone
+              schedule evaluator
+src/rules/    rule definitions/config, evaluators R1-R8, StationaryMemory,
+              rule engine state machine, event lifecycle, scoring
 src/baseline/ statistical baseline
 src/evidence/ evidence ring buffer, clip encoding, retention
 src/alert/    alert dispatcher and channels

@@ -114,7 +114,8 @@ void apply_threshold_map(const json* thresholds, bool is_min_box_width,
 }  // namespace
 
 core::Result<VisionPipelineConfig> parse_vision_pipeline_config(
-    const nlohmann::json& document, const std::filesystem::path& model_root) {
+    const nlohmann::json& document, const std::filesystem::path& model_root,
+    std::string_view camera_id) {
   if (!document.is_object()) {
     return Error{ErrorCode::invalid_argument, "site config must be a JSON object", "vision_config"};
   }
@@ -127,13 +128,25 @@ core::Result<VisionPipelineConfig> parse_vision_pipeline_config(
 
   const json* camera = nullptr;
   for (const auto& entry : *cameras_it) {
-    if (entry.is_object() && bool_or(entry, "enabled", false)) {
+    if (!entry.is_object()) {
+      continue;
+    }
+    if (!camera_id.empty()) {
+      if (string_or(entry, "id", {}) == camera_id) {
+        camera = &entry;
+        break;
+      }
+      continue;
+    }
+    if (bool_or(entry, "enabled", false)) {
       camera = &entry;
       break;
     }
   }
   if (camera == nullptr) {
-    return Error{ErrorCode::invalid_argument, "no enabled camera in configuration",
+    return Error{ErrorCode::invalid_argument,
+                 camera_id.empty() ? "no enabled camera in configuration"
+                                   : "camera '" + std::string(camera_id) + "' not found",
                  "vision_config"};
   }
 
@@ -194,6 +207,8 @@ core::Result<VisionPipelineConfig> parse_vision_pipeline_config(
   const std::string model_id = string_or(inference, "model_id", {});
   config.model_options.intra_op_threads = int_or(inference, "intra_op_threads", 2);
   config.model_options.inter_op_threads = int_or(inference, "inter_op_threads", 1);
+  config.inference_workers = int_or(inference, "workers", 2);
+  config.inference_max_queue_depth = int_or(inference, "max_queue_depth", 16);
 
   // Tracker settings.
   const json& tracker = effective_section(*runtime, overrides, "tracker");
@@ -310,6 +325,13 @@ core::Result<VisionPipelineConfig> parse_vision_pipeline_config(
                       spec.adapter_settings);
   apply_threshold_map(find_object(inference, "min_box_width_norm"), true,
                       spec.adapter_settings);
+
+  core::Result<sentinel::rules::CameraRuleSet> rule_set =
+      sentinel::rules::parse_camera_rules(document, config.camera_id);
+  if (!rule_set) {
+    return rule_set.error();
+  }
+  config.rule_set = std::move(rule_set.value());
   return config;
 }
 

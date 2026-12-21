@@ -305,6 +305,8 @@ void Tracker::update_zone_dwell(InternalTrack& track, float anchor_x, float anch
       if (!dwell.inside) {
         dwell.inside = true;
         dwell.entered_mono_ms = now_mono_ms;
+        dwell.entry_anchor_x = anchor_x;
+        dwell.entry_anchor_y = anchor_y;
         dwell.dwell_seconds = 0.0;
       } else {
         dwell.dwell_seconds =
@@ -314,6 +316,8 @@ void Tracker::update_zone_dwell(InternalTrack& track, float anchor_x, float anch
     } else if (dwell.inside) {
       dwell.inside = false;
       dwell.entered_mono_ms = 0;
+      dwell.entry_anchor_x = 0.0F;
+      dwell.entry_anchor_y = 0.0F;
       dwell.dwell_seconds = 0.0;
     }
   }

@@ -67,6 +67,10 @@ sentinel_add_unit_test(store_health_repo_test
   SOURCES unit/store/health_repo_test.cpp
   LIBRARIES sentinel::store
 )
+sentinel_add_unit_test(store_event_repo_test
+  SOURCES unit/store/event_repo_test.cpp
+  LIBRARIES sentinel::store
+)
 sentinel_add_unit_test(app_cli_test
   SOURCES unit/app/cli_test.cpp
   LIBRARIES sentinel::app
@@ -141,6 +145,18 @@ sentinel_add_unit_test(geom_polygon_test
   SOURCES unit/geom/polygon_test.cpp
   LIBRARIES sentinel::geom
 )
+sentinel_add_unit_test(geom_geometry_test
+  SOURCES unit/geom/geometry_test.cpp
+  LIBRARIES sentinel::geom
+)
+sentinel_add_unit_test(geom_homography_test
+  SOURCES unit/geom/homography_test.cpp
+  LIBRARIES sentinel::geom
+)
+sentinel_add_unit_test(geom_schedule_test
+  SOURCES unit/geom/schedule_test.cpp
+  LIBRARIES sentinel::geom
+)
 sentinel_add_unit_test(vision_privacy_mask_test
   SOURCES unit/vision/privacy_mask_test.cpp
   LIBRARIES sentinel::vision
@@ -165,6 +181,27 @@ sentinel_add_unit_test(track_hungarian_test
 sentinel_add_unit_test(track_tracker_test
   SOURCES unit/track/tracker_test.cpp
   LIBRARIES sentinel::track
+)
+
+sentinel_add_unit_test(rules_scoring_test
+  SOURCES unit/rules/scoring_test.cpp
+  LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(rules_stationary_memory_test
+  SOURCES unit/rules/stationary_memory_test.cpp
+  LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(rules_rule_config_test
+  SOURCES unit/rules/rule_config_test.cpp
+  LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(rules_evaluators_test
+  SOURCES unit/rules/evaluators_test.cpp
+  LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(rules_rule_engine_test
+  SOURCES unit/rules/rule_engine_test.cpp
+  LIBRARIES sentinel::rules
 )
 
 # Test-only helper executable standing in for the media child in supervisor tests.

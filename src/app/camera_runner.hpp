@@ -2,15 +2,20 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
 
+#include "app/inference_router.hpp"
 #include "app/runtime_config.hpp"
+#include "app/vision_config.hpp"
 #include "core/logging.hpp"
 #include "core/metrics.hpp"
 #include "media/process_ffmpeg_source.hpp"
+#include "store/event_repo.hpp"
 #include "store/health_repo.hpp"
+#include "vision/inference.hpp"
 
 namespace sentinel::app {
 
@@ -22,6 +27,12 @@ struct CameraRunnerOptions {
   int health_row_interval_ms = 1000;
   int decode_log_interval_ms = 5000;
   int graceful_stop_ms = 500;
+  // Phase 3 vision/tracking/rules pipeline. When null the runner only decodes
+  // and reports source health (Phase 1 behaviour).
+  std::shared_ptr<const VisionPipelineConfig> pipeline_config;
+  InferenceResultRouter* inference_router = nullptr;
+  vision::InferenceService* inference_service = nullptr;
+  store::EventRepo* event_repo = nullptr;  // optional; events are logged when null
 };
 
 struct ResolvedCameraSource {
@@ -46,8 +57,11 @@ media::ProcessFfmpegOptions build_media_options(const CameraRuntimeConfig& camer
                                                 int graceful_stop_ms);
 
 // One camera = one supervised media child on its own thread (Sections 6.1/6.2).
-// Bridges SourceHealth to StreamHealthReporter (metrics, structured logs and
-// camera_health rows) and never lets an exception escape the camera thread.
+// With a pipeline_config it also runs the analysis loop: FrameSampler ->
+// analysis privacy masks -> MotionGate -> asynchronous InferenceService ->
+// Tracker -> RuleEngine -> EventRepo. Bridges SourceHealth to
+// StreamHealthReporter (metrics, structured logs and camera_health rows) and
+// never lets an exception escape the camera thread.
 class CameraRunner {
  public:
   CameraRunner(CameraRuntimeConfig config, CameraRunnerOptions options,

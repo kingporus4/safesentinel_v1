@@ -94,7 +94,11 @@ are exported or fetched and verified against `models/manifest.json`.
 |---|---|---|
 | OpenH264 | BSD-2-Clause (binary distribution terms and H.264 patent licensing require legal review) | Primary H.264 clip encoder candidate behind `ClipEncoder`; pending legal clearance. See `docs/adr/ADR-002-clip-codec-licensing.md`. Phase 4. |
 | cpp-httplib | MIT | Copyright notice in distribution. Phase 5. |
-| Timezone data / date library | MIT | Copyright notice; document tzdb update process. Phase 3. |
+
+Note: timezone rules come from the C++20 chrono tz database supplied by the
+platform runtime (MSVC / libstdc++ tzdata); no timezone library or tzdata
+snapshot is bundled by the project. Document the OS tzdata update process
+before packaging.
 
 Note: OpenCV `core` and `imgproc` are used by the Phase 2 vision pipeline
 (`cv::Mat`, resize/color/morphology), while `imgcodecs` and FFmpeg's

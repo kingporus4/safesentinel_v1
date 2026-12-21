@@ -121,6 +121,18 @@ bool is_valid_date(int year, int month, int day) {
   return day <= max_day;
 }
 
+bool is_valid_iana_timezone(std::string_view name) {
+  if (name.empty()) {
+    return false;
+  }
+  try {
+    const std::chrono::time_zone* zone = std::chrono::locate_zone(std::string(name));
+    return zone != nullptr;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 std::string format_utc_ms(UtcMs utc_ms) {
   int millis = 0;
   const CivilDateTime civil = split_ms(utc_ms, millis);
