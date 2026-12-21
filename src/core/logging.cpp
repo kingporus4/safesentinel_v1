@@ -115,7 +115,9 @@ Logger::Logger(const Options& options) : impl_(std::make_unique<Impl>()) {
   impl_->sink = std::make_shared<spdlog::logger>("sentinel", sinks.begin(), sinks.end());
   impl_->sink->set_pattern("%v");
   impl_->sink->set_level(spdlog::level::trace);
-  impl_->sink->flush_on(spdlog::level::warn);
+  // Flush info and above immediately so a hard kill or crash still leaves the
+  // latest lifecycle and failure records on disk; debug/trace stay buffered.
+  impl_->sink->flush_on(spdlog::level::info);
 }
 
 Logger::~Logger() {

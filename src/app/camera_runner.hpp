@@ -1,0 +1,78 @@
+#pragma once
+
+#include <atomic>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#include "app/runtime_config.hpp"
+#include "core/logging.hpp"
+#include "core/metrics.hpp"
+#include "media/process_ffmpeg_source.hpp"
+#include "store/health_repo.hpp"
+
+namespace sentinel::app {
+
+struct CameraRunnerOptions {
+  // Resolves a stream.url_env name; returns an empty string when unset.
+  // Empty function = process environment.
+  std::function<std::string(std::string_view)> env_lookup;
+  std::string media_child_executable;  // empty = default_media_child_executable()
+  int health_row_interval_ms = 1000;
+  int decode_log_interval_ms = 5000;
+  int graceful_stop_ms = 500;
+};
+
+struct ResolvedCameraSource {
+  std::string url;
+  bool rtsp = false;
+  std::string error;  // non-empty when the URL cannot be resolved
+};
+
+// Resolves stream.url or stream.url_env for one camera. The resolved URL is
+// passed to the media child only; this layer never logs it unredacted.
+ResolvedCameraSource resolve_camera_source(
+    const CameraRuntimeConfig& camera,
+    const std::function<std::string(std::string_view)>& env_lookup);
+
+// Maps a camera configuration + resolved URL onto the media child options:
+// rtsp(s) URLs run in RTSP mode with the configured transport; other inputs
+// are treated as recorded-file simulation sources and paced/looped to behave
+// like a live camera.
+media::ProcessFfmpegOptions build_media_options(const CameraRuntimeConfig& camera,
+                                                const std::string& resolved_url,
+                                                const std::string& child_executable,
+                                                int graceful_stop_ms);
+
+// One camera = one supervised media child on its own thread (Sections 6.1/6.2).
+// Bridges SourceHealth to StreamHealthReporter (metrics, structured logs and
+// camera_health rows) and never lets an exception escape the camera thread.
+class CameraRunner {
+ public:
+  CameraRunner(CameraRuntimeConfig config, CameraRunnerOptions options,
+               core::MetricsRegistry& metrics, core::Logger& logger,
+               store::HealthRepo& health_repo);
+  ~CameraRunner();
+
+  CameraRunner(const CameraRunner&) = delete;
+  CameraRunner& operator=(const CameraRunner&) = delete;
+
+  void start();
+  void request_stop();
+  void join();
+
+ private:
+  void run();
+  void wait_until_stopped();
+
+  CameraRuntimeConfig config_;
+  CameraRunnerOptions options_;
+  core::MetricsRegistry* metrics_;
+  core::Logger* logger_;
+  store::HealthRepo* health_repo_;
+  std::atomic<bool> stop_requested_{false};
+  std::thread thread_;
+};
+
+}  // namespace sentinel::app

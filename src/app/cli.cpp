@@ -189,7 +189,7 @@ std::string_view usage_text() noexcept {
          "  --data-dir <path>          Data directory for DB, logs and clips (default: data)\n"
          "  --port <port>              HTTP UI port, 1-65535 (default: 8080)\n"
          "  --validate-config <path>   Validate a site configuration, print a JSON report and exit\n"
-         "  --simulate-video <path>    Run the offline video simulation pipeline\n"
+         "  --simulate-video <path>    Decode and sample a recorded video, print a JSON summary and exit\n"
          "  --diagnostics              Produce a redacted diagnostics bundle\n"
          "  --version                  Print version information and exit\n"
          "  -h, --help                 Show this help and exit\n"
@@ -198,7 +198,8 @@ std::string_view usage_text() noexcept {
          "  0  success (or valid configuration, including warnings)\n"
          "  1  configuration unreadable, unparsable or invalid\n"
          "  2  command-line usage error\n"
-         "  3  command is not available in this build\n";
+         "  3  command is not available in this build\n"
+         "  4  runtime startup or video simulation failed\n";
 }
 
 int run_validate_config(const std::filesystem::path& path, std::ostream& out) {

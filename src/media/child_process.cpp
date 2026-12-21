@@ -4,11 +4,12 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <thread>
+
+#include "core/env.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -233,22 +234,6 @@ void ignore_sigpipe_once() {
 }
 
 #endif
-
-std::string read_env_var(const char* name) {
-#ifdef _WIN32
-  char* value = nullptr;
-  std::size_t length = 0;
-  if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
-    return {};
-  }
-  std::string result(value);
-  std::free(value);
-  return result;
-#else
-  const char* value = std::getenv(name);
-  return value == nullptr ? std::string{} : std::string(value);
-#endif
-}
 
 }  // namespace
 
@@ -793,9 +778,9 @@ bool ChildProcess::started() const {
 }
 
 std::string default_media_child_executable() {
-  const std::string override_path = read_env_var("SAFE_SENTINEL_MEDIA_CHILD");
-  if (!override_path.empty()) {
-    return override_path;
+  const auto override_path = core::read_env("SAFE_SENTINEL_MEDIA_CHILD");
+  if (override_path.has_value() && !override_path->empty()) {
+    return *override_path;
   }
   namespace fs = std::filesystem;
   fs::path self_path;

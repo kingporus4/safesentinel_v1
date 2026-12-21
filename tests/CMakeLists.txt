@@ -51,6 +51,10 @@ sentinel_add_unit_test(core_config_test
   SOURCES unit/core/config_test.cpp
   LIBRARIES sentinel::core nlohmann_json_schema_validator::validator
 )
+sentinel_add_unit_test(core_env_test
+  SOURCES unit/core/env_test.cpp
+  LIBRARIES sentinel::core
+)
 sentinel_add_unit_test(store_sqlite_test
   SOURCES unit/store/sqlite_test.cpp
   LIBRARIES sentinel::store
@@ -71,6 +75,38 @@ sentinel_add_unit_test(app_stream_health_test
   SOURCES unit/app/stream_health_test.cpp
   LIBRARIES sentinel::app
 )
+sentinel_add_unit_test(app_runtime_config_test
+  SOURCES unit/app/runtime_config_test.cpp
+  LIBRARIES sentinel::app
+)
+sentinel_add_unit_test(app_process_signals_test
+  SOURCES unit/app/process_signals_test.cpp
+  LIBRARIES sentinel::app
+)
+sentinel_add_unit_test(app_camera_runner_test
+  SOURCES unit/app/camera_runner_test.cpp
+  LIBRARIES sentinel::app
+)
+target_compile_definitions(app_camera_runner_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(app_camera_runner_test sentinel-media-child)
+sentinel_add_unit_test(app_runtime_test
+  SOURCES unit/app/runtime_test.cpp
+  LIBRARIES sentinel::app
+)
+target_compile_definitions(app_runtime_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(app_runtime_test sentinel-media-child)
+sentinel_add_unit_test(app_simulate_video_test
+  SOURCES unit/app/simulate_video_test.cpp
+  LIBRARIES sentinel::app
+)
+target_compile_definitions(app_simulate_video_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(app_simulate_video_test sentinel-media-child)
 sentinel_add_unit_test(contracts_interface_headers_test
   SOURCES unit/contracts/interface_headers_test.cpp
   LIBRARIES sentinel::core

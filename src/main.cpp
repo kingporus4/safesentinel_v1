@@ -1,10 +1,15 @@
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <iostream>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "app/cli.hpp"
+#include "app/process_signals.hpp"
+#include "app/runtime.hpp"
 #include "core/version.hpp"
 
 int main(int argc, char** argv) {
@@ -34,13 +39,32 @@ int main(int argc, char** argv) {
         return sentinel::app::kExitOk;
       case sentinel::app::Command::validate_config:
         return sentinel::app::run_validate_config(options.config_to_validate, std::cout);
-      case sentinel::app::Command::run:
       case sentinel::app::Command::simulate_video:
+        return sentinel::app::run_simulate_video(options.video_path, std::cout);
+      case sentinel::app::Command::run: {
+        sentinel::app::install_stop_handlers();
+        sentinel::app::RuntimeOptions runtime_options;
+        runtime_options.config_path = options.config_path;
+        runtime_options.data_dir = options.data_dir;
+        runtime_options.console_logging = true;
+        sentinel::app::Runtime runtime(std::move(runtime_options));
+        std::string error;
+        int exit_code = sentinel::app::kExitOk;
+        if (!runtime.start(error, exit_code)) {
+          std::cerr << "safe-sentinel: " << error << '\n';
+          return exit_code;
+        }
+        while (!sentinel::app::stop_requested()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        runtime.stop();
+        return sentinel::app::kExitOk;
+      }
       case sentinel::app::Command::diagnostics:
         std::cerr << sentinel::core::version::banner() << '\n'
-                  << "safe-sentinel: this Phase 0 foundation build does not include the runtime "
-                     "pipeline yet; available commands are --validate-config, --version and "
-                     "--help.\n";
+                  << "safe-sentinel: this build does not include the diagnostics bundle yet; "
+                     "available commands are run, --simulate-video, --validate-config, --version "
+                     "and --help.\n";
         return sentinel::app::kExitUnavailable;
     }
   } catch (const std::exception& error) {

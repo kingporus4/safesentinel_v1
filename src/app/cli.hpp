@@ -16,6 +16,7 @@ inline constexpr int kExitOk = 0;
 inline constexpr int kExitConfigInvalid = 1;
 inline constexpr int kExitUsage = 2;
 inline constexpr int kExitUnavailable = 3;
+inline constexpr int kExitStartupFailed = 4;
 
 enum class Command {
   run,
@@ -49,5 +50,11 @@ std::string_view usage_text() noexcept;
 // ({ok, errors, warnings}) to `out` and returns kExitOk when the document is
 // valid or kExitConfigInvalid when it is unreadable, unparsable or invalid.
 int run_validate_config(const std::filesystem::path& path, std::ostream& out);
+
+// Executes --simulate-video: decodes the recorded file through the isolated
+// media child, samples it at the target rates with FrameSampler and prints a
+// JSON summary to `out`. Returns kExitOk or kExitStartupFailed.
+int run_simulate_video(const std::filesystem::path& video_path, std::ostream& out,
+                       double analysis_fps = 3.0, double evidence_fps = 5.0);
 
 }  // namespace sentinel::app

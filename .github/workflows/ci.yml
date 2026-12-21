@@ -34,6 +34,10 @@ jobs:
         run: |
           & .\build\windows-msvc-release\bin\safe-sentinel.exe --version
           & .\build\windows-msvc-release\bin\safe-sentinel.exe --validate-config configs\sentinel.example.json
+          $summary = & .\build\windows-msvc-release\bin\safe-sentinel.exe --simulate-video tests\fixtures\video\sample_160x90_10fps.mp4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = $summary | ConvertFrom-Json
+          if (-not $report.ok -or $report.frames_decoded -ne 12) { throw "unexpected simulate-video summary: $summary" }
 
   linux-release:
     name: Linux x64 (Release)
@@ -55,6 +59,7 @@ jobs:
         run: |
           ./build/linux-release/bin/safe-sentinel --version
           ./build/linux-release/bin/safe-sentinel --validate-config configs/sentinel.example.json
+          ./build/linux-release/bin/safe-sentinel --simulate-video tests/fixtures/video/sample_160x90_10fps.mp4
 
   linux-sanitizers:
     name: Linux x64 (${{ matrix.preset }})

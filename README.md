@@ -60,15 +60,26 @@ Implemented and covered by tests:
   - CI-safe integration tests spawn the real media child (test pattern and a
     committed MP4 fixture) plus a fake-child harness for stall, crash,
     auth-fail, protocol-error and reconnect paths.
+- Minimal runtime (`safe-sentinel run`): validates the site config, prepares
+  the data directory (`logs/`, `sentinel.db` with migrations + `quick_check`,
+  redacted `configs/active.json`, `tmp/`, `snapshots/`, `clips/`, `models/`),
+  supervises one media source per enabled camera through `CameraRunner`
+  (`stream.url` / `stream.url_env`; RTSP or looped real-time paced file
+  simulation), publishes `camera_health`, per-camera metrics and structured
+  logs, and shuts down gracefully on SIGINT/SIGTERM (final health flush, WAL
+  checkpoint, DB close).
+- `--simulate-video <file>`: decodes a recorded file through the isolated media
+  child, runs the analysis/evidence `FrameSampler`, and prints a JSON summary
+  (frames decoded/analyzed/evidence, PTS range, decode errors/reconnects).
 
 Not yet implemented:
 
+- Vision, motion gate, tracking, geometry/schedules, rule engine, baseline,
+  evidence clips, alert delivery, embedded HTTP API/Web UI (Phases 2-8). `run`
+  currently ingests and reports health only; `--diagnostics` still exits with
+  code 3.
 - Phase 1 packaging smoke (Windows MSI / Linux `.deb` prototypes and service
   install on clean VMs).
-- Phases 2-8: inference, tracking, geometry/schedules, rule engine, baseline,
-  evidence clips, alert delivery, embedded HTTP API/Web UI, and the runtime
-  supervisor. `run`, `--simulate-video`, and `--diagnostics` still exit with
-  code 3.
 
 ## Prerequisites
 
@@ -122,8 +133,9 @@ safe-sentinel [options]
   --version                  Print version information
   --help                     Print usage
 
-Exit codes: 0 success, 1 invalid configuration, 2 usage error,
-            3 command unavailable in this build.
+Exit codes: 0 success, 1 invalid or unreadable configuration, 2 usage error,
+            3 command unavailable in this build,
+            4 runtime startup or video simulation failed.
 ```
 
 `--validate-config` prints `{"ok", "errors", "warnings"}` and exits `0` for a
@@ -133,8 +145,34 @@ valid config (warnings allowed) or `1` when the file is unreadable/invalid:
 build\windows-mingw-debug\bin\safe-sentinel.exe --validate-config configs\sentinel.example.json
 ```
 
-In the current build, `run` (no action flag), `--simulate-video`, and
-`--diagnostics` print a banner and exit with code `3`.
+`--simulate-video <path>` decodes the recorded file and prints a JSON summary:
+
+```powershell
+build\windows-mingw-release\bin\safe-sentinel.exe --simulate-video tests\fixtures\video\sample_160x90_10fps.mp4
+```
+
+With no action flag, `safe-sentinel --config <path> --data-dir <path>` runs the
+minimal ingestion runtime until SIGINT/SIGTERM (`--port` is reserved for the
+HTTP UI, Phase 5):
+
+- validates the site config (invalid/unreadable config prints the JSON
+  validation report and exits `1`);
+- creates the data directory layout and opens `<data-dir>/sentinel.db`
+  (migrations + `quick_check`);
+- writes the redacted effective config to `<data-dir>/configs/active.json`;
+- starts one `CameraRunner` per enabled camera. Sources come from `stream.url`
+  or `stream.url_env`: `rtsp://`/`rtsps://` URLs use the isolated RTSP child,
+  anything else is treated as a looped, real-time paced recorded file. A
+  missing `url_env` variable marks that camera `failed` without stopping other
+  cameras;
+- updates `camera_health`, per-camera metrics and JSON logs in
+  `<data-dir>/logs/sentinel.log`;
+- on stop, joins camera threads, flushes final health rows, checkpoints the WAL
+  and closes the database.
+
+`sentinel-media-child` must sit next to `safe-sentinel` in `bin/` (or be
+overridden with `SAFE_SENTINEL_MEDIA_CHILD`). `--diagnostics` still prints a
+banner and exits with code `3`.
 
 ## Configuration
 

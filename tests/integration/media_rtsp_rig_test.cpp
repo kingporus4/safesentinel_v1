@@ -7,10 +7,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
-#include <cstddef>
-#include <cstdlib>
 #include <string>
 
+#include "core/env.hpp"
 #include "media/frame_source.hpp"
 #include "media/process_ffmpeg_source.hpp"
 
@@ -23,19 +22,7 @@ using sentinel::media::SourceState;
 namespace {
 
 std::string env_value(const char* name) {
-#ifdef _WIN32
-  char* value = nullptr;
-  std::size_t length = 0;
-  if (_dupenv_s(&value, &length, name) != 0 || value == nullptr) {
-    return {};
-  }
-  std::string result(value);
-  std::free(value);
-  return result;
-#else
-  const char* value = std::getenv(name);
-  return value == nullptr ? std::string{} : std::string(value);
-#endif
+  return sentinel::core::read_env(name).value_or(std::string{});
 }
 
 ProcessFfmpegOptions rig_options(const std::string& url) {

@@ -10,6 +10,7 @@ add_library(sentinel_core STATIC
   core/metrics.cpp
   core/redact.cpp
   core/logging.cpp
+  core/env.cpp
   core/config.cpp
 )
 add_library(sentinel::core ALIAS sentinel_core)
@@ -109,6 +110,11 @@ sentinel_apply_sanitizers(sentinel_store)
 # ---------------------------------------------------------------------------
 add_library(sentinel_app STATIC
   app/cli.cpp
+  app/camera_runner.cpp
+  app/process_signals.cpp
+  app/runtime.cpp
+  app/runtime_config.cpp
+  app/simulate_video.cpp
   app/stream_health.cpp
 )
 add_library(sentinel::app ALIAS sentinel_app)
