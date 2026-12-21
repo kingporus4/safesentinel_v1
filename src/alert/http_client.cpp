@@ -29,6 +29,14 @@ namespace {
 
 constexpr std::size_t kMaxResponseBodyBytes = 1024U * 1024U;
 
+std::string lower_ascii(std::string_view text) {
+  std::string out(text);
+  std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+  return out;
+}
+
 #ifdef _WIN32
 // URL parsing is only needed by the WinHTTP client (libcurl parses URLs
 // itself on POSIX).
@@ -39,14 +47,6 @@ struct ParsedUrl {
   int port = 0;
   std::string path;
 };
-
-std::string lower_ascii(std::string_view text) {
-  std::string out(text);
-  std::transform(out.begin(), out.end(), out.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  return out;
-}
 
 ParsedUrl parse_url(std::string_view url) {
   ParsedUrl out;
