@@ -1,9 +1,15 @@
 #include "store/event_repo.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
+
+#include "core/time.hpp"
 
 namespace sentinel::store {
 namespace {
@@ -427,6 +433,332 @@ Result<std::vector<EventRecord>> EventRepo::list_with_evidence_before(
         stmt.bind(1, started_before_utc);
         stmt.bind(2, bound_limit);
       });
+}
+
+Status EventRepo::set_operator_status(std::string_view id, std::string_view operator_status,
+                                      const std::optional<std::string>& acknowledged_at_utc,
+                                      const std::optional<std::string>& acknowledged_by,
+                                      std::string_view updated_at_utc) const {
+  if (!db_->is_open()) {
+    return Status::error(ErrorCode::db_error, "database connection is not open", "event_repo");
+  }
+  if (operator_status.empty() || updated_at_utc.empty()) {
+    return Status::error(ErrorCode::invalid_argument,
+                         "operator_status and updated_at_utc are required", "event_repo");
+  }
+  Result<Statement> statement = db_->prepare(
+      "UPDATE events SET operator_status = ?2, "
+      "acknowledged_at_utc = COALESCE(?3, acknowledged_at_utc), "
+      "acknowledged_by = COALESCE(?4, acknowledged_by), updated_at_utc = ?5 "
+      "WHERE id = ?1 RETURNING id");
+  if (!statement) {
+    return Status::error(statement.error().code, statement.error().message,
+                         statement.error().context);
+  }
+  Statement& stmt = statement.value();
+  stmt.bind(1, id);
+  stmt.bind(2, operator_status);
+  bind_optional_text(stmt, 3, acknowledged_at_utc);
+  bind_optional_text(stmt, 4, acknowledged_by);
+  stmt.bind(5, updated_at_utc);
+  return require_row(stmt, id);
+}
+
+Status EventRepo::insert_feedback(const EventFeedbackRecord& record) const {
+  if (!db_->is_open()) {
+    return Status::error(ErrorCode::db_error, "database connection is not open", "event_repo");
+  }
+  if (record.event_id.empty() || record.verdict.empty() || record.actor.empty() ||
+      record.created_at_utc.empty()) {
+    return Status::error(ErrorCode::invalid_argument,
+                         "feedback requires event_id, verdict, actor and created_at_utc",
+                         "event_repo");
+  }
+  Result<Statement> statement = db_->prepare(
+      "INSERT INTO event_feedback(event_id, verdict, note, actor, created_at_utc) "
+      "VALUES (?1, ?2, ?3, ?4, ?5)");
+  if (!statement) {
+    return Status::error(statement.error().code, statement.error().message,
+                         statement.error().context);
+  }
+  Statement& stmt = statement.value();
+  stmt.bind(1, record.event_id);
+  stmt.bind(2, record.verdict);
+  bind_optional_text(stmt, 3, record.note);
+  stmt.bind(4, record.actor);
+  stmt.bind(5, record.created_at_utc);
+  bool has_row = false;
+  return stmt.step(has_row);
+}
+
+Result<std::vector<EventFeedbackRecord>> EventRepo::list_feedback(
+    std::string_view event_id) const {
+  if (!db_->is_open()) {
+    return Error{ErrorCode::db_error, "database connection is not open", "event_repo"};
+  }
+  Result<Statement> statement = db_->prepare(
+      "SELECT id, event_id, verdict, note, actor, created_at_utc FROM event_feedback "
+      "WHERE event_id = ?1 ORDER BY id ASC");
+  if (!statement) {
+    return statement.error();
+  }
+  statement.value().bind(1, event_id);
+  std::vector<EventFeedbackRecord> records;
+  for (;;) {
+    bool has_row = false;
+    Status stepped = statement.value().step(has_row);
+    if (!stepped) {
+      return stepped.error();
+    }
+    if (!has_row) {
+      break;
+    }
+    EventFeedbackRecord record;
+    record.id = statement.value().column_int64(0);
+    record.event_id = statement.value().column_text(1);
+    record.verdict = statement.value().column_text(2);
+    record.note = read_optional_text(statement.value(), 3);
+    record.actor = statement.value().column_text(4);
+    record.created_at_utc = statement.value().column_text(5);
+    records.push_back(std::move(record));
+  }
+  return records;
+}
+
+namespace {
+
+struct FilterSql {
+  std::string where = " WHERE 1=1";
+  std::vector<std::string> params;
+  int next_index = 1;
+
+  void add(std::string_view clause, const std::optional<std::string>& value) {
+    if (!value.has_value() || value->empty()) {
+      return;
+    }
+    where += " AND ";
+    where += clause;
+    where += " = ?" + std::to_string(next_index++);
+    params.push_back(*value);
+  }
+
+  void bind_all(Statement& statement) const {
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      statement.bind(static_cast<int>(i) + 1, params[i]);
+    }
+  }
+};
+
+FilterSql build_filter(const EventQuery& query) {
+  FilterSql sql;
+  sql.add("camera_id", query.camera_id);
+  sql.add("zone_id", query.zone_id);
+  sql.add("rule_id", query.rule_id);
+  sql.add("severity", query.severity);
+  sql.add("event_state", query.event_state);
+  sql.add("operator_status", query.operator_status);
+  if (query.from_utc.has_value() && !query.from_utc->empty()) {
+    sql.where += " AND started_at_utc >= ?" + std::to_string(sql.next_index++);
+    sql.params.push_back(*query.from_utc);
+  }
+  if (query.to_utc.has_value() && !query.to_utc->empty()) {
+    sql.where += " AND started_at_utc <= ?" + std::to_string(sql.next_index++);
+    sql.params.push_back(*query.to_utc);
+  }
+  return sql;
+}
+
+}  // namespace
+
+Result<std::vector<EventRecord>> EventRepo::list_filtered(const EventQuery& query) const {
+  if (!db_->is_open()) {
+    return Error{ErrorCode::db_error, "database connection is not open", "event_repo"};
+  }
+  FilterSql filter = build_filter(query);
+  const std::int64_t limit = static_cast<std::int64_t>(std::clamp<std::size_t>(query.limit, 1, 1000));
+  const std::int64_t offset = static_cast<std::int64_t>(std::min<std::size_t>(query.offset, 1000000));
+  const std::string sql = std::string("SELECT ") + kSelectColumns + " FROM events" + filter.where +
+                          " ORDER BY started_at_utc DESC, id DESC LIMIT ?" +
+                          std::to_string(filter.next_index) + " OFFSET ?" +
+                          std::to_string(filter.next_index + 1);
+  Result<Statement> statement = db_->prepare(sql);
+  if (!statement) {
+    return statement.error();
+  }
+  filter.bind_all(statement.value());
+  statement.value().bind(filter.next_index, limit);
+  statement.value().bind(filter.next_index + 1, offset);
+  std::vector<EventRecord> records;
+  for (;;) {
+    bool has_row = false;
+    Status stepped = statement.value().step(has_row);
+    if (!stepped) {
+      return stepped.error();
+    }
+    if (!has_row) {
+      break;
+    }
+    records.push_back(read_record(statement.value()));
+  }
+  return records;
+}
+
+Result<int> EventRepo::count_filtered(const EventQuery& query) const {
+  if (!db_->is_open()) {
+    return Error{ErrorCode::db_error, "database connection is not open", "event_repo"};
+  }
+  const FilterSql filter = build_filter(query);
+  Result<Statement> statement = db_->prepare("SELECT COUNT(*) FROM events" + filter.where);
+  if (!statement) {
+    return statement.error();
+  }
+  filter.bind_all(statement.value());
+  bool has_row = false;
+  Status stepped = statement.value().step(has_row);
+  if (!stepped) {
+    return stepped.error();
+  }
+  return has_row ? static_cast<int>(statement.value().column_int64(0)) : 0;
+}
+
+Result<std::vector<EventRecord>> EventRepo::list_started_between(std::string_view from_utc,
+                                                                 std::string_view to_utc,
+                                                                 std::size_t limit) const {
+  if (!db_->is_open()) {
+    return Error{ErrorCode::db_error, "database connection is not open", "event_repo"};
+  }
+  const std::int64_t bound_limit = static_cast<std::int64_t>(std::clamp<std::size_t>(limit, 1, 5000));
+  return query_records(
+      *db_,
+      std::string("SELECT ") + kSelectColumns +
+          " FROM events WHERE started_at_utc >= ?1 AND started_at_utc <= ?2 "
+          "ORDER BY started_at_utc ASC, id ASC LIMIT ?3",
+      [from_utc, to_utc, bound_limit](Statement& stmt) {
+        stmt.bind(1, from_utc);
+        stmt.bind(2, to_utc);
+        stmt.bind(3, bound_limit);
+      });
+}
+
+Result<EventStats> EventRepo::stats(int days, std::string_view now_utc) const {
+  if (!db_->is_open()) {
+    return Error{ErrorCode::db_error, "database connection is not open", "event_repo"};
+  }
+  EventStats stats;
+  stats.since_days = std::clamp(days, 1, 366);
+
+  const auto scalar = [this](const std::string& sql, const std::function<void(Statement&)>& bind) {
+    Result<Statement> statement = db_->prepare(sql);
+    if (!statement) {
+      return Result<int>(statement.error());
+    }
+    if (bind) {
+      bind(statement.value());
+    }
+    bool has_row = false;
+    Status stepped = statement.value().step(has_row);
+    if (!stepped) {
+      return Result<int>(stepped.error());
+    }
+    return Result<int>(has_row ? static_cast<int>(statement.value().column_int64(0)) : 0);
+  };
+
+  const auto total = scalar("SELECT COUNT(*) FROM events", {});
+  if (!total) {
+    return total.error();
+  }
+  stats.total = total.value();
+  const auto active = scalar("SELECT COUNT(*) FROM events WHERE event_state = 'active'", {});
+  if (!active) {
+    return active.error();
+  }
+  stats.active = active.value();
+  const auto unreviewed =
+      scalar("SELECT COUNT(*) FROM events WHERE operator_status = 'unreviewed'", {});
+  if (!unreviewed) {
+    return unreviewed.error();
+  }
+  stats.unreviewed = unreviewed.value();
+
+  {
+    Result<Statement> statement = db_->prepare("SELECT severity, COUNT(*) FROM events GROUP BY severity");
+    if (!statement) {
+      return statement.error();
+    }
+    for (;;) {
+      bool has_row = false;
+      Status stepped = statement.value().step(has_row);
+      if (!stepped) {
+        return stepped.error();
+      }
+      if (!has_row) {
+        break;
+      }
+      stats.by_severity[statement.value().column_text(0)] =
+          static_cast<int>(statement.value().column_int64(1));
+    }
+  }
+  {
+    Result<Statement> statement = db_->prepare(
+        "SELECT rule_id, COUNT(*) AS n FROM events GROUP BY rule_id ORDER BY n DESC, rule_id ASC "
+        "LIMIT 20");
+    if (!statement) {
+      return statement.error();
+    }
+    for (;;) {
+      bool has_row = false;
+      Status stepped = statement.value().step(has_row);
+      if (!stepped) {
+        return stepped.error();
+      }
+      if (!has_row) {
+        break;
+      }
+      stats.by_rule.emplace_back(statement.value().column_text(0),
+                                 static_cast<int>(statement.value().column_int64(1)));
+    }
+  }
+
+  // Per-day buckets for the last `since_days` UTC days ending at now_utc.
+  const auto now_ms = core::parse_utc_ms(now_utc);
+  if (!now_ms) {
+    return now_ms.error();
+  }
+  constexpr std::int64_t kDayMs = 86'400'000;
+  const std::int64_t today_index = now_ms.value() / kDayMs;
+  const std::int64_t first_day_ms =
+      (today_index - static_cast<std::int64_t>(stats.since_days - 1)) * kDayMs;
+  const std::string cutoff = core::format_utc_ms(first_day_ms);
+  std::map<std::string, int> counts;
+  {
+    Result<Statement> statement = db_->prepare(
+        "SELECT substr(started_at_utc, 1, 10) AS day, COUNT(*) FROM events "
+        "WHERE started_at_utc >= ?1 AND started_at_utc <= ?2 GROUP BY day");
+    if (!statement) {
+      return statement.error();
+    }
+    statement.value().bind(1, cutoff);
+    statement.value().bind(2, now_utc);
+    for (;;) {
+      bool has_row = false;
+      Status stepped = statement.value().step(has_row);
+      if (!stepped) {
+        return stepped.error();
+      }
+      if (!has_row) {
+        break;
+      }
+      counts[statement.value().column_text(0)] = static_cast<int>(statement.value().column_int64(1));
+    }
+  }
+  for (int i = 0; i < stats.since_days; ++i) {
+    const std::int64_t day_ms =
+        (today_index - static_cast<std::int64_t>(stats.since_days - 1 - i)) * kDayMs;
+    const std::string date = core::format_utc_ms(day_ms).substr(0, 10);
+    const auto it = counts.find(date);
+    stats.by_day.emplace_back(date, it != counts.end() ? it->second : 0);
+  }
+  return stats;
 }
 
 }  // namespace sentinel::store

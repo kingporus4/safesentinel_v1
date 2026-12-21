@@ -65,9 +65,16 @@ struct AlertDispatcher::Impl {
     }
     options.poll_interval_ms = std::max(10, options.poll_interval_ms);
     options.batch_size = std::max<std::size_t>(1, options.batch_size);
+    active_config = std::make_shared<AlertRuntimeConfig>(std::move(options.config));
+    site_name = options.site_name;
+    site_timezone = options.site_timezone;
   }
 
   AlertDispatcherOptions options;
+  mutable std::mutex config_mutex;
+  std::shared_ptr<const AlertRuntimeConfig> active_config;
+  std::string site_name;
+  std::string site_timezone;
   std::mutex mutex;
   std::condition_variable cv;
   bool stopping = false;
@@ -75,6 +82,29 @@ struct AlertDispatcher::Impl {
   bool wake_pending = false;
   std::thread thread;
   std::atomic<std::int64_t> telegram_next_mono_ms{0};
+
+  std::shared_ptr<const AlertRuntimeConfig> current_config() const {
+    std::lock_guard<std::mutex> lock(config_mutex);
+    return active_config;
+  }
+
+  std::pair<std::string, std::string> current_site() const {
+    std::lock_guard<std::mutex> lock(config_mutex);
+    return {site_name, site_timezone};
+  }
+
+  void reconfigure(AlertRuntimeConfig config, std::string new_site_name,
+                   std::string new_site_timezone) {
+    auto updated = std::make_shared<AlertRuntimeConfig>(std::move(config));
+    const std::size_t channel_count = updated->channels.size();
+    {
+      std::lock_guard<std::mutex> lock(config_mutex);
+      active_config = std::move(updated);
+      site_name = std::move(new_site_name);
+      site_timezone = std::move(new_site_timezone);
+    }
+    log_info("alert configuration reloaded", {{"channels", channel_count}});
+  }
 
   std::int64_t now_utc() const { return options.now_utc_ms(); }
   std::int64_t now_mono() const { return options.mono_ms(); }
@@ -119,8 +149,9 @@ struct AlertDispatcher::Impl {
     ChannelSendContext context;
     context.channel = channel;
     context.data_dir = options.data_dir;
-    context.site_name = options.site_name;
-    context.site_timezone = options.site_timezone;
+    const auto site = current_site();
+    context.site_name = site.first;
+    context.site_timezone = site.second;
     context.telegram_api_base = options.telegram_api_base;
     context.http = options.http_client.get();
     return context;
@@ -148,8 +179,9 @@ struct AlertDispatcher::Impl {
                    "alert_dispatcher"};
     }
     const store::EventRecord& event = fetched.value().value();
+    const auto config = current_config();
     const RuleNotifyBinding* binding =
-        options.config.find_binding(event.camera_id, event.rule_id);
+        config->find_binding(event.camera_id, event.rule_id);
     if (binding == nullptr || binding->channel_ids.empty()) {
       return 0;
     }
@@ -163,7 +195,7 @@ struct AlertDispatcher::Impl {
 
     int inserted_count = 0;
     for (const std::string& channel_id : binding->channel_ids) {
-      const AlertChannelConfig* channel = options.config.find_channel(channel_id);
+      const AlertChannelConfig* channel = config->find_channel(channel_id);
       if (channel == nullptr) {
         continue;
       }
@@ -197,8 +229,8 @@ struct AlertDispatcher::Impl {
       std::string suppressed_reason;
       if (!channel->quiet_hours_schedule.empty() && event.severity != "critical" &&
           started_ms.has_value()) {
-        const auto schedule_it = options.config.schedules.find(channel->quiet_hours_schedule);
-        if (schedule_it != options.config.schedules.end() &&
+        const auto schedule_it = config->schedules.find(channel->quiet_hours_schedule);
+        if (schedule_it != config->schedules.end() &&
             schedule_it->second.active_at(*started_ms)) {
           suppressed_reason = "quiet_hours";
         }
@@ -361,8 +393,9 @@ struct AlertDispatcher::Impl {
       return 0;
     }
     int attempted = 0;
+    const auto config = current_config();
     for (const store::AlertRecord& alert : due.value()) {
-      const AlertChannelConfig* channel = options.config.find_channel(alert.channel_id);
+      const AlertChannelConfig* channel = config->find_channel(alert.channel_id);
       if (channel == nullptr) {
         const Status updated = options.alert_repo->record_attempt(
             alert.id, "failed_permanent", alert.attempts + 1, std::nullopt,
@@ -523,8 +556,68 @@ void AlertDispatcher::purge_old_rows() {
   }
 }
 
-const AlertRuntimeConfig& AlertDispatcher::config() const noexcept {
-  return impl_->options.config;
+void AlertDispatcher::reconfigure(AlertRuntimeConfig config, std::string site_name,
+                                  std::string site_timezone) {
+  impl_->reconfigure(std::move(config), std::move(site_name), std::move(site_timezone));
+}
+
+AlertTestResult AlertDispatcher::test_channel(std::string_view channel_id) {
+  AlertTestResult result;
+  if (channel_id.empty()) {
+    result.error = "channel_id is required";
+    return result;
+  }
+  const auto config = impl_->current_config();
+  const AlertChannelConfig* channel = config->find_channel(channel_id);
+  if (channel == nullptr) {
+    result.status = "permanent";
+    result.error = "alert channel '" + std::string(channel_id) + "' is not configured";
+    return result;
+  }
+  const std::int64_t now_ms = impl_->now_utc();
+  store::EventRecord event;
+  event.id = "test-" + core::format_utc_ms(now_ms);
+  event.camera_id = "test";
+  event.rule_id = "test";
+  event.rule_name = "Safe Sentinel test alert";
+  event.rule_type = "test";
+  event.severity = "low";
+  event.reason = "This is a test notification from Safe Sentinel.";
+  event.started_at_utc = core::format_utc_ms(now_ms);
+  const auto site = impl_->current_site();
+  if (const auto local = core::format_local_ms(now_ms, site.second); local) {
+    event.started_at_local = local.value();
+  }
+  event.event_state = "closed";
+  event.created_at_utc = event.started_at_utc;
+  event.updated_at_utc = event.started_at_utc;
+  store::AlertRecord alert;
+  alert.event_id = event.id;
+  alert.channel_id = channel->id;
+  alert.purpose = "alert";
+  alert.idempotency_key = build_idempotency_key(event.id, channel->id, AlertPurpose::alert);
+  const AlertSendOutcome outcome = send_alert(impl_->make_context(*channel), alert, event);
+  result.http_status = outcome.http_status;
+  result.error = outcome.error;
+  switch (outcome.kind) {
+    case AlertSendOutcome::Kind::sent:
+      result.ok = true;
+      result.status = "sent";
+      break;
+    case AlertSendOutcome::Kind::retryable:
+      result.status = "retryable";
+      break;
+    case AlertSendOutcome::Kind::permanent:
+      result.status = "permanent";
+      break;
+  }
+  impl_->log_info("test alert sent",
+                  {{"channel_id", channel->id}, {"status", result.status}, {"ok", result.ok}});
+  return result;
+}
+
+std::shared_ptr<const AlertRuntimeConfig> AlertDispatcher::config() const {
+  return impl_->current_config();
 }
 
 }  // namespace sentinel::alert

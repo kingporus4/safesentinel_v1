@@ -103,7 +103,8 @@ core::Result<CliOptions> parse_cli(const std::vector<std::string>& args) {
     }
 
     const bool takes_value = name == "--config" || name == "--data-dir" || name == "--port" ||
-                             name == "--validate-config" || name == "--simulate-video";
+                             name == "--bind" || name == "--validate-config" ||
+                             name == "--simulate-video";
     if (!takes_value) {
       return usage_error("unknown option '" + std::string(name) + "'");
     }
@@ -134,6 +135,12 @@ core::Result<CliOptions> parse_cli(const std::vector<std::string>& args) {
       if (!parse_port(value, options.port)) {
         return usage_error("invalid value '" + value + "' for --port; expected 1-65535");
       }
+      other_option = true;
+    } else if (name == "--bind") {
+      if (value.find_first_of(" \t\r\n") != std::string::npos) {
+        return usage_error("invalid value '" + value + "' for --bind; expected an address or hostname");
+      }
+      options.bind_address = value;
       other_option = true;
     } else if (name == "--validate-config") {
       options.config_to_validate = value;
@@ -188,6 +195,7 @@ std::string_view usage_text() noexcept {
          "  --config <path>            Site configuration file (default: configs/sentinel.json)\n"
          "  --data-dir <path>          Data directory for DB, logs and clips (default: data)\n"
          "  --port <port>              HTTP UI port, 1-65535 (default: 8080)\n"
+         "  --bind <address>           HTTP UI bind address (default: 0.0.0.0; use 127.0.0.1 for local only)\n"
          "  --validate-config <path>   Validate a site configuration, print a JSON report and exit\n"
          "  --simulate-video <path>    Decode and sample a recorded video, print a JSON summary and exit\n"
          "  --diagnostics              Produce a redacted diagnostics bundle\n"

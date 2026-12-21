@@ -12,6 +12,7 @@ add_library(sentinel_core STATIC
   core/logging.cpp
   core/env.cpp
   core/config.cpp
+  core/secrets.cpp
 )
 add_library(sentinel::core ALIAS sentinel_core)
 target_include_directories(sentinel_core
@@ -182,6 +183,8 @@ add_library(sentinel_store STATIC
   store/event_repo.cpp
   store/system_event_repo.cpp
   store/alert_repo.cpp
+  store/auth_repo.cpp
+  store/config_repo.cpp
 )
 add_library(sentinel::store ALIAS sentinel_store)
 target_link_libraries(sentinel_store
@@ -253,6 +256,39 @@ sentinel_apply_strict_warnings(sentinel_alert)
 sentinel_apply_sanitizers(sentinel_alert)
 
 # ---------------------------------------------------------------------------
+# sentinel_api: embedded HTTP server, authentication/RBAC, configuration
+# lifecycle service, REST/media routes and diagnostics (Phase 5)
+# ---------------------------------------------------------------------------
+add_library(sentinel_api STATIC
+  api/auth_service.cpp
+  api/config_service.cpp
+  api/zip_archive.cpp
+  api/preview_hub.cpp
+  api/guard_presenter.cpp
+  api/camera_capture.cpp
+  api/http_server.cpp
+  api/routes.cpp
+)
+add_library(sentinel::api ALIAS sentinel_api)
+target_include_directories(sentinel_api PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sentinel_api
+  PUBLIC
+    sentinel::core
+    sentinel::store
+    sentinel::track
+    opencv_core
+  PRIVATE
+    sentinel::alert
+    sentinel::evidence
+    sentinel::media
+    opencv_imgproc
+    opencv_imgcodecs
+    httplib::httplib
+)
+sentinel_apply_strict_warnings(sentinel_api)
+sentinel_apply_sanitizers(sentinel_api)
+
+# ---------------------------------------------------------------------------
 # sentinel_app: CLI parsing + validate-config command (Phase 0) and the
 # stream health observability bridge (Phase 1)
 # ---------------------------------------------------------------------------
@@ -272,6 +308,7 @@ add_library(sentinel::app ALIAS sentinel_app)
 target_link_libraries(sentinel_app
   PUBLIC
     sentinel::core
+    sentinel::api
     sentinel::evidence
     sentinel::media
     sentinel::store
@@ -280,6 +317,7 @@ target_link_libraries(sentinel_app
     sentinel::rules
     sentinel::alert
 )
+target_compile_definitions(sentinel_app PRIVATE SENTINEL_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 sentinel_apply_strict_warnings(sentinel_app)
 sentinel_apply_sanitizers(sentinel_app)
 

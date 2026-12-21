@@ -9,6 +9,7 @@
 
 #include "app/camera_pipeline.hpp"
 #include "app/stream_health.hpp"
+#include "api/preview_hub.hpp"
 #include "core/env.hpp"
 #include "core/result.hpp"
 #include "core/time.hpp"
@@ -95,7 +96,35 @@ void CameraRunner::start() {
     return;
   }
   stop_requested_.store(false, std::memory_order_relaxed);
+  {
+    std::lock_guard<std::mutex> lock(reconfigure_mutex_);
+    runner_finished_ = false;
+    pending_reconfigure_.reset();
+    reconfigure_request_id_ = 0;
+    reconfigure_ack_id_ = 0;
+  }
   thread_ = std::thread([this] { run(); });
+}
+
+void CameraRunner::reconfigure(std::shared_ptr<const VisionPipelineConfig> pipeline_config,
+                               vision::InferenceService* inference_service,
+                               std::string site_timezone) {
+  std::unique_lock<std::mutex> lock(reconfigure_mutex_);
+  if (!thread_.joinable() || runner_finished_) {
+    options_.pipeline_config = std::move(pipeline_config);
+    options_.inference_service = inference_service;
+    options_.site_timezone = std::move(site_timezone);
+    return;
+  }
+  PendingReconfigure pending;
+  pending.pipeline_config = std::move(pipeline_config);
+  pending.inference_service = inference_service;
+  pending.site_timezone = std::move(site_timezone);
+  pending_reconfigure_ = std::move(pending);
+  const std::uint64_t request_id = ++reconfigure_request_id_;
+  reconfigure_ack_cv_.wait_for(lock, std::chrono::seconds(2), [this, request_id] {
+    return reconfigure_ack_id_ >= request_id || runner_finished_;
+  });
 }
 
 void CameraRunner::request_stop() {
@@ -115,6 +144,17 @@ void CameraRunner::wait_until_stopped() {
 }
 
 void CameraRunner::run() {
+  struct FinishGuard {
+    CameraRunner* self;
+    ~FinishGuard() {
+      {
+        std::lock_guard<std::mutex> lock(self->reconfigure_mutex_);
+        self->runner_finished_ = true;
+      }
+      self->reconfigure_ack_cv_.notify_all();
+    }
+  } finish_guard{this};
+
   StreamHealthReporterOptions reporter_options;
   reporter_options.camera_id = config_.id;
   reporter_options.health_row_interval_ms = options_.health_row_interval_ms;
@@ -147,12 +187,16 @@ void CameraRunner::run() {
     if (options_.pipeline_config != nullptr) {
       // Phase 3 analysis loop: sampled frames -> privacy masks -> motion gate
       // -> async InferenceService -> tracker -> rule engine -> events.
-      const VisionPipelineConfig& pipeline_config = *options_.pipeline_config;
-      auto pipeline = std::make_unique<CameraPipeline>(options_.pipeline_config, metrics_);
-      media::FrameSampler sampler(pipeline_config.analysis_fps, pipeline_config.evidence_fps);
+      std::shared_ptr<const VisionPipelineConfig> active_config = options_.pipeline_config;
+      auto pipeline = std::make_unique<CameraPipeline>(active_config, metrics_);
+      auto sampler = std::make_unique<media::FrameSampler>(active_config->analysis_fps,
+                                                           active_config->evidence_fps);
+      vision::InferenceService* active_inference = options_.inference_service;
+      std::string active_timezone = options_.site_timezone;
       bool inference_in_flight = false;
       std::uint64_t analysis_seq = 0;
       std::int64_t last_timeline_ms = 0;
+      std::int64_t last_preview_mono_ms = -1'000'000;
       const core::MetricLabels labels{{"camera_id", config_.id}};
 
       const auto drain_inference = [&]() {
@@ -230,13 +274,13 @@ void CameraRunner::run() {
                 record.reason = event.reason;
                 record.started_at_utc = core::format_utc_ms(event.started_utc_ms);
                 const auto local =
-                    core::format_local_ms(event.started_utc_ms, options_.site_timezone);
+                    core::format_local_ms(event.started_utc_ms, active_timezone);
                 if (local) {
                   record.started_at_local = local.value();
                 }
                 record.subjects_json = subjects_json;
                 record.metrics_json = event.metrics.dump();
-                record.model_id = pipeline_config.model.model_id;
+                record.model_id = active_config->model.model_id;
                 record.created_at_utc = utc_text;
                 record.updated_at_utc = utc_text;
                 status = options_.event_repo->insert(record);
@@ -292,11 +336,45 @@ void CameraRunner::run() {
       };
 
       while (!stop_requested_.load(std::memory_order_relaxed)) {
+        {
+          std::optional<PendingReconfigure> pending;
+          std::uint64_t ack_id = 0;
+          {
+            std::lock_guard<std::mutex> lock(reconfigure_mutex_);
+            if (pending_reconfigure_.has_value()) {
+              pending = std::move(pending_reconfigure_);
+              pending_reconfigure_.reset();
+              ack_id = reconfigure_request_id_;
+            }
+          }
+          if (pending.has_value()) {
+            if (pending->pipeline_config) {
+              active_config = pending->pipeline_config;
+              pipeline = std::make_unique<CameraPipeline>(active_config, metrics_);
+              sampler = std::make_unique<media::FrameSampler>(active_config->analysis_fps,
+                                                              active_config->evidence_fps);
+              inference_in_flight = false;
+              if (logger_ != nullptr) {
+                logger_->info("vision", "camera pipeline reconfigured",
+                              {{"camera_id", config_.id}});
+              }
+            }
+            if (pending->inference_service != nullptr) {
+              active_inference = pending->inference_service;
+            }
+            active_timezone = std::move(pending->site_timezone);
+            {
+              std::lock_guard<std::mutex> lock(reconfigure_mutex_);
+              reconfigure_ack_id_ = ack_id;
+            }
+            reconfigure_ack_cv_.notify_all();
+          }
+        }
         media::Frame frame;
         const bool got_frame = source.read(frame, 100);
         drain_inference();
         if (got_frame) {
-          const media::FrameSelection selection = sampler.select(frame);
+          const media::FrameSelection selection = sampler->select(frame);
           if (selection.evidence && options_.evidence_service != nullptr) {
             evidence::EvidenceFrameInput evidence_input;
             evidence_input.capture_wall_ms =
@@ -313,13 +391,13 @@ void CameraRunner::run() {
             const CameraPipeline::PreparedFrame prepared =
                 pipeline->prepare(frame.bgr, timeline_ms);
             if (prepared.decision.run_detector && !inference_in_flight &&
-                options_.inference_service != nullptr) {
+                active_inference != nullptr) {
               vision::InferenceRequest request;
               request.camera_id = config_.id;
               request.frame_seq = ++analysis_seq;
               request.frame = prepared.analysis;
               request.timestamp_mono_ms = timeline_ms;
-              if (options_.inference_service->submit(std::move(request))) {
+              if (active_inference->submit(std::move(request))) {
                 inference_in_flight = true;
               }
             }
@@ -328,6 +406,21 @@ void CameraRunner::run() {
                 pipeline->evaluate_rules(timeline_ms, wall_ms);
             const std::vector<track::Track> tracks_snapshot = pipeline->tracker().tracks();
             persist_events(events, wall_ms, frame.bgr, tracks_snapshot);
+            if (options_.preview_hub != nullptr && options_.preview_hub->wanted(config_.id)) {
+              const std::int64_t mono_now = core::mono_now_ms();
+              if (mono_now - last_preview_mono_ms >= 350) {
+                last_preview_mono_ms = mono_now;
+                const std::int64_t preview_wall_ms =
+                    frame.recv_wall_ms > 0 ? frame.recv_wall_ms : wall_ms;
+                std::string preview_jpeg = api::render_preview_jpeg(
+                    frame.bgr, tracks_snapshot, active_config->zones,
+                    active_config->camera_name, preview_wall_ms, active_timezone, 960);
+                if (!preview_jpeg.empty()) {
+                  options_.preview_hub->publish(config_.id, std::move(preview_jpeg),
+                                                preview_wall_ms);
+                }
+              }
+            }
           }
         }
         if (options_.evidence_service != nullptr) {

@@ -1,5 +1,6 @@
 #include "store/alert_repo.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -300,6 +301,64 @@ Result<std::vector<AlertRecord>> AlertRepo::list_recent(std::size_t limit) const
     records.push_back(read_record(statement.value()));
   }
   return records;
+}
+
+Result<std::vector<AlertRecord>> AlertRepo::list_filtered(
+    const std::optional<std::string>& status, const std::optional<std::string>& channel_id,
+    std::size_t limit) const {
+  if (!db_->is_open()) {
+    return Error{ErrorCode::db_error, "database connection is not open", "alert_repo"};
+  }
+  std::string sql = std::string("SELECT ") + kSelectColumns + " FROM alerts WHERE 1=1";
+  std::vector<std::string> params;
+  if (status.has_value() && !status->empty()) {
+    sql += " AND status = ?" + std::to_string(params.size() + 1);
+    params.push_back(*status);
+  }
+  if (channel_id.has_value() && !channel_id->empty()) {
+    sql += " AND channel_id = ?" + std::to_string(params.size() + 1);
+    params.push_back(*channel_id);
+  }
+  const std::size_t bound_limit = std::clamp<std::size_t>(limit == 0 ? 1 : limit, 1, 1000);
+  sql += " ORDER BY id DESC LIMIT ?" + std::to_string(params.size() + 1);
+  Result<Statement> statement = db_->prepare(sql);
+  if (!statement) {
+    return statement.error();
+  }
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    statement.value().bind(static_cast<int>(i) + 1, params[i]);
+  }
+  statement.value().bind(static_cast<int>(params.size()) + 1,
+                         static_cast<std::int64_t>(bound_limit));
+  std::vector<AlertRecord> records;
+  for (;;) {
+    bool has_row = false;
+    Status stepped = statement.value().step(has_row);
+    if (!stepped) {
+      return stepped.error();
+    }
+    if (!has_row) {
+      break;
+    }
+    records.push_back(read_record(statement.value()));
+  }
+  return records;
+}
+
+Status AlertRepo::requeue(std::int64_t id, std::string_view now_utc) const {
+  if (!db_->is_open()) {
+    return Status::error(ErrorCode::db_error, "database connection is not open", "alert_repo");
+  }
+  Result<Statement> statement = db_->prepare(
+      "UPDATE alerts SET status = 'pending', next_attempt_at_utc = ?2, updated_at_utc = ?2 "
+      "WHERE id = ?1 RETURNING id");
+  if (!statement) {
+    return Status::error(statement.error().code, statement.error().message,
+                         statement.error().context);
+  }
+  statement.value().bind(1, id);
+  statement.value().bind(2, now_utc);
+  return require_row(statement.value(), id);
 }
 
 Result<int> AlertRepo::count_pending() const {

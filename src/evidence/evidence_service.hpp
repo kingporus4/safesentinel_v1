@@ -118,7 +118,10 @@ class EvidenceService {
 
   // Registers a camera's evidence context (ring buffer, masks, settings).
   // Must be called before start() for every camera that will submit frames.
+  // Calling it again with an identical context keeps the existing ring buffer.
   void configure_camera(CameraEvidenceContext context);
+  // Removes a camera's ring/configuration (disabled or deleted cameras).
+  void remove_camera(std::string_view camera_id);
 
   // Cleans stale temp dirs, recovers interrupted events/clips through the
   // EventRepo and starts the worker threads.

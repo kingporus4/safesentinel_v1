@@ -34,6 +34,7 @@ struct CliOptions {
   std::filesystem::path config_path = "configs/sentinel.json";
   std::filesystem::path data_dir = "data";
   std::uint16_t port = 8080;
+  std::string bind_address = "0.0.0.0";  // HTTP UI bind address (--bind)
   std::filesystem::path config_to_validate;  // validate_config only
   std::filesystem::path video_path;          // simulate_video only
 };

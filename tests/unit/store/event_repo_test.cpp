@@ -15,6 +15,8 @@ namespace {
 
 using sentinel::core::ErrorCode;
 using sentinel::store::Database;
+using sentinel::store::EventFeedbackRecord;
+using sentinel::store::EventQuery;
 using sentinel::store::EventRecord;
 using sentinel::store::EventRepo;
 using sentinel::store::migrate;
@@ -438,4 +440,196 @@ TEST(EventRepoTest, RejectsClosedDatabase) {
   EXPECT_EQ(repo.mark_interrupted_clips("t").error().code, ErrorCode::db_error);
   EXPECT_EQ(repo.list_events_with_clip().error().code, ErrorCode::db_error);
   EXPECT_EQ(repo.list_with_evidence_before("t").error().code, ErrorCode::db_error);
+}
+
+TEST(EventRepoTest, RecordsFeedbackAndOperatorAcknowledgements) {
+  TempDbPath db_path("events_feedback");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+  ASSERT_TRUE(repo.insert(make_event("evt_fb", "cam1", "2026-06-20T22:00:00.000Z")).ok());
+
+  ASSERT_TRUE(repo
+                  .set_operator_status("evt_fb", "confirmed", "2026-06-20T22:01:00.000Z", "alice",
+                                       "2026-06-20T22:01:00.000Z")
+                  .ok());
+  auto fetched = repo.get("evt_fb");
+  ASSERT_TRUE(fetched.ok() && fetched.value().has_value());
+  EXPECT_EQ(fetched.value()->operator_status, "confirmed");
+  EXPECT_EQ(fetched.value()->acknowledged_at_utc, "2026-06-20T22:01:00.000Z");
+  EXPECT_EQ(fetched.value()->acknowledged_by, "alice");
+  EXPECT_EQ(fetched.value()->updated_at_utc, "2026-06-20T22:01:00.000Z");
+
+  // Updating the verdict without ack arguments keeps the existing ack fields.
+  ASSERT_TRUE(repo
+                  .set_operator_status("evt_fb", "authorized", std::nullopt, std::nullopt,
+                                       "2026-06-20T22:05:00.000Z")
+                  .ok());
+  fetched = repo.get("evt_fb");
+  ASSERT_TRUE(fetched.ok() && fetched.value().has_value());
+  EXPECT_EQ(fetched.value()->operator_status, "authorized");
+  EXPECT_EQ(fetched.value()->acknowledged_by, "alice");
+  EXPECT_EQ(fetched.value()->updated_at_utc, "2026-06-20T22:05:00.000Z");
+
+  EXPECT_EQ(repo.set_operator_status("missing", "confirmed", std::nullopt, std::nullopt, "t")
+                .error()
+                .code,
+            ErrorCode::not_found);
+  EXPECT_EQ(repo.set_operator_status("evt_fb", "", std::nullopt, std::nullopt, "t")
+                .error()
+                .code,
+            ErrorCode::invalid_argument);
+
+  EventFeedbackRecord confirmed;
+  confirmed.event_id = "evt_fb";
+  confirmed.verdict = "confirmed";
+  confirmed.note = "looks good";
+  confirmed.actor = "alice";
+  confirmed.created_at_utc = "2026-06-20T22:01:00.000Z";
+  ASSERT_TRUE(repo.insert_feedback(confirmed).ok());
+  EventFeedbackRecord authorized;
+  authorized.event_id = "evt_fb";
+  authorized.verdict = "authorized";
+  authorized.actor = "alice";
+  authorized.created_at_utc = "2026-06-20T22:05:00.000Z";
+  ASSERT_TRUE(repo.insert_feedback(authorized).ok());
+
+  const auto feedback = repo.list_feedback("evt_fb");
+  ASSERT_TRUE(feedback.ok()) << feedback.error().describe();
+  ASSERT_EQ(feedback.value().size(), 2U);
+  EXPECT_EQ(feedback.value()[0].verdict, "confirmed");
+  EXPECT_EQ(feedback.value()[0].note, "looks good");
+  EXPECT_EQ(feedback.value()[1].verdict, "authorized");
+  EXPECT_FALSE(feedback.value()[1].note.has_value());
+  EXPECT_TRUE(repo.list_feedback("missing").value().empty());
+
+  EventFeedbackRecord invalid = confirmed;
+  invalid.verdict.clear();
+  EXPECT_EQ(repo.insert_feedback(invalid).error().code, ErrorCode::invalid_argument);
+  EventFeedbackRecord unknown = confirmed;
+  unknown.event_id = "evt_missing";
+  EXPECT_EQ(repo.insert_feedback(unknown).error().code, ErrorCode::db_error);
+}
+
+TEST(EventRepoTest, ListsFilteredEventsWithPaginationAndTimeWindow) {
+  TempDbPath db_path("events_filter");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+
+  EventRecord e1 = make_event("evt_1", "cam_a", "2026-06-20T22:00:00.000Z");
+  e1.rule_id = "r1";
+  e1.severity = "high";
+  EventRecord e2 = make_event("evt_2", "cam_a", "2026-06-20T22:10:00.000Z");
+  e2.rule_id = "r2";
+  e2.severity = "medium";
+  EventRecord e3 = make_event("evt_3", "cam_b", "2026-06-20T22:20:00.000Z");
+  e3.rule_id = "r1";
+  e3.severity = "low";
+  EventRecord e4 = make_event("evt_4", "cam_a", "2026-06-20T22:30:00.000Z");
+  e4.rule_id = "r1";
+  e4.severity = "high";
+  e4.zone_id = "zone_x";
+  ASSERT_TRUE(repo.insert(e1).ok());
+  ASSERT_TRUE(repo.insert(e2).ok());
+  ASSERT_TRUE(repo.insert(e3).ok());
+  ASSERT_TRUE(repo.insert(e4).ok());
+  ASSERT_TRUE(repo.close("evt_3", "2026-06-20T22:25:00.000Z").ok());
+  ASSERT_TRUE(repo.close("evt_4", "2026-06-20T22:35:00.000Z").ok());
+  ASSERT_TRUE(repo.set_operator_status("evt_2", "confirmed", std::nullopt, std::nullopt, "t").ok());
+  ASSERT_TRUE(repo.set_operator_status("evt_4", "false_positive", std::nullopt, std::nullopt, "t").ok());
+
+  EventQuery query;
+  query.camera_id = "cam_a";
+  auto listed = repo.list_filtered(query);
+  ASSERT_TRUE(listed.ok()) << listed.error().describe();
+  ASSERT_EQ(listed.value().size(), 3U);
+  EXPECT_EQ(listed.value()[0].id, "evt_4");
+  EXPECT_EQ(listed.value()[1].id, "evt_2");
+  EXPECT_EQ(listed.value()[2].id, "evt_1");
+  EXPECT_EQ(repo.count_filtered(query).value(), 3);
+
+  query.limit = 2;
+  query.offset = 1;
+  listed = repo.list_filtered(query);
+  ASSERT_TRUE(listed.ok());
+  ASSERT_EQ(listed.value().size(), 2U);
+  EXPECT_EQ(listed.value()[0].id, "evt_2");
+  EXPECT_EQ(listed.value()[1].id, "evt_1");
+
+  EventQuery high_active = query;
+  high_active.limit = 50;
+  high_active.offset = 0;
+  high_active.severity = "high";
+  high_active.event_state = "active";
+  EXPECT_EQ(repo.count_filtered(high_active).value(), 1);
+  EXPECT_EQ(repo.list_filtered(high_active).value()[0].id, "evt_1");
+
+  EventQuery zone_query;
+  zone_query.zone_id = "zone_x";
+  EXPECT_EQ(repo.list_filtered(zone_query).value().size(), 1U);
+  EventQuery unreviewed;
+  unreviewed.operator_status = "unreviewed";
+  EXPECT_EQ(repo.count_filtered(unreviewed).value(), 2);  // evt_1, evt_3
+
+  EventQuery window;
+  window.from_utc = "2026-06-20T22:05:00.000Z";
+  window.to_utc = "2026-06-20T22:20:00.000Z";
+  listed = repo.list_filtered(window);
+  ASSERT_TRUE(listed.ok());
+  ASSERT_EQ(listed.value().size(), 2U);
+  EXPECT_EQ(listed.value()[0].id, "evt_3");
+  EXPECT_EQ(listed.value()[1].id, "evt_2");
+
+  const auto between = repo.list_started_between("2026-06-20T22:00:00.000Z",
+                                                 "2026-06-20T22:20:00.000Z");
+  ASSERT_TRUE(between.ok());
+  ASSERT_EQ(between.value().size(), 3U);
+  EXPECT_EQ(between.value()[0].id, "evt_1");
+  EXPECT_EQ(between.value()[2].id, "evt_3");
+  EXPECT_EQ(repo.list_started_between("2026-06-20T22:00:00.000Z",
+                                      "2026-06-20T22:20:00.000Z", 2)
+                .value()
+                .size(),
+            2U);
+}
+
+TEST(EventRepoTest, ComputesDashboardStats) {
+  TempDbPath db_path("events_stats");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+  const auto add = [&](const std::string& id, const std::string& started, const std::string& rule,
+                       const std::string& severity) {
+    EventRecord event = make_event(id, "cam_a", started);
+    event.rule_id = rule;
+    event.severity = severity;
+    ASSERT_TRUE(repo.insert(event).ok());
+  };
+  add("s1", "2026-01-04T10:00:00.000Z", "r1", "high");
+  add("s2", "2026-01-04T11:00:00.000Z", "r2", "low");
+  add("s3", "2026-01-09T09:00:00.000Z", "r1", "high");
+  add("s4", "2026-01-10T12:00:00.000Z", "r1", "high");
+  add("s_old", "2025-12-01T00:00:00.000Z", "r3", "medium");
+  ASSERT_TRUE(repo.set_operator_status("s1", "confirmed", std::nullopt, std::nullopt, "t").ok());
+  ASSERT_TRUE(repo.close("s3", "2026-01-09T09:05:00.000Z").ok());
+
+  const auto stats = repo.stats(7, "2026-01-10T12:00:00.000Z");
+  ASSERT_TRUE(stats.ok()) << stats.error().describe();
+  EXPECT_EQ(stats.value().total, 5);
+  EXPECT_EQ(stats.value().active, 4);
+  EXPECT_EQ(stats.value().unreviewed, 4);
+  EXPECT_EQ(stats.value().since_days, 7);
+  EXPECT_EQ(stats.value().by_severity.at("high"), 3);
+  EXPECT_EQ(stats.value().by_severity.at("low"), 1);
+  EXPECT_EQ(stats.value().by_severity.at("medium"), 1);
+  ASSERT_FALSE(stats.value().by_rule.empty());
+  EXPECT_EQ(stats.value().by_rule[0].first, "r1");
+  EXPECT_EQ(stats.value().by_rule[0].second, 3);
+  ASSERT_EQ(stats.value().by_day.size(), 7U);
+  EXPECT_EQ(stats.value().by_day.front().first, "2026-01-04");
+  EXPECT_EQ(stats.value().by_day.front().second, 2);
+  EXPECT_EQ(stats.value().by_day[1].second, 0);
+  EXPECT_EQ(stats.value().by_day[5].first, "2026-01-09");
+  EXPECT_EQ(stats.value().by_day[5].second, 1);
+  EXPECT_EQ(stats.value().by_day.back().first, "2026-01-10");
+  EXPECT_EQ(stats.value().by_day.back().second, 1);
+  EXPECT_EQ(repo.stats(7, "not-a-timestamp").error().code, ErrorCode::parse_error);
 }

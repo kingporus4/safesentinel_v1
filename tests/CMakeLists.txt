@@ -55,6 +55,10 @@ sentinel_add_unit_test(core_env_test
   SOURCES unit/core/env_test.cpp
   LIBRARIES sentinel::core
 )
+sentinel_add_unit_test(core_secrets_test
+  SOURCES unit/core/secrets_test.cpp
+  LIBRARIES sentinel::core
+)
 sentinel_add_unit_test(store_sqlite_test
   SOURCES unit/store/sqlite_test.cpp
   LIBRARIES sentinel::store
@@ -78,6 +82,34 @@ sentinel_add_unit_test(store_system_event_repo_test
 sentinel_add_unit_test(store_alert_repo_test
   SOURCES unit/store/alert_repo_test.cpp
   LIBRARIES sentinel::store
+)
+sentinel_add_unit_test(store_auth_repo_test
+  SOURCES unit/store/auth_repo_test.cpp
+  LIBRARIES sentinel::store
+)
+sentinel_add_unit_test(store_config_repo_test
+  SOURCES unit/store/config_repo_test.cpp
+  LIBRARIES sentinel::store
+)
+sentinel_add_unit_test(api_auth_service_test
+  SOURCES unit/api/auth_service_test.cpp
+  LIBRARIES sentinel::api
+)
+sentinel_add_unit_test(api_config_service_test
+  SOURCES unit/api/config_service_test.cpp
+  LIBRARIES sentinel::api
+)
+sentinel_add_unit_test(api_guard_presenter_test
+  SOURCES unit/api/guard_presenter_test.cpp
+  LIBRARIES sentinel::api
+)
+sentinel_add_unit_test(api_zip_archive_test
+  SOURCES unit/api/zip_archive_test.cpp
+  LIBRARIES sentinel::api
+)
+sentinel_add_unit_test(app_cli_web_options_test
+  SOURCES unit/app/cli_web_options_test.cpp
+  LIBRARIES sentinel::app
 )
 sentinel_add_unit_test(app_cli_test
   SOURCES unit/app/cli_test.cpp
@@ -222,6 +254,22 @@ sentinel_add_unit_test(alert_http_integration_test
   SOURCES integration/alert_http_integration_test.cpp
   LIBRARIES sentinel::alert httplib::httplib
 )
+sentinel_add_unit_test(api_auth_config_test
+  SOURCES integration/api_auth_config_test.cpp
+  LIBRARIES sentinel::app httplib::httplib
+)
+target_compile_definitions(api_auth_config_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(api_auth_config_test sentinel-media-child)
+sentinel_add_unit_test(api_media_system_test
+  SOURCES integration/api_media_system_test.cpp
+  LIBRARIES sentinel::app httplib::httplib
+)
+target_compile_definitions(api_media_system_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(api_media_system_test sentinel-media-child)
 
 sentinel_add_unit_test(track_kalman_test
   SOURCES unit/track/kalman_test.cpp

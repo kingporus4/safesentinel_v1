@@ -66,6 +66,12 @@ class AlertRepo {
 
   Result<std::vector<AlertRecord>> list_by_event(std::string_view event_id) const;
   Result<std::vector<AlertRecord>> list_recent(std::size_t limit = 100) const;
+  // Recent rows with optional status/channel filters, newest first (API).
+  Result<std::vector<AlertRecord>> list_filtered(const std::optional<std::string>& status,
+                                                 const std::optional<std::string>& channel_id,
+                                                 std::size_t limit = 100) const;
+  // Manual retry: moves a row back to pending with next_attempt_at_utc = now.
+  Status requeue(std::int64_t id, std::string_view now_utc) const;
   // pending + failed_retryable rows (outbox_pending gauge).
   Result<int> count_pending() const;
   // Notifications (sent, pending or retrying 'alert' rows) for one camera/rule

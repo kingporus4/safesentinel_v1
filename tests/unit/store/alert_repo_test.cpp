@@ -235,3 +235,50 @@ TEST(AlertRepoTest, CountsRuleNotificationsAndPurgesOldRows) {
   EXPECT_EQ(closed_repo.list_due("t").error().code, ErrorCode::db_error);
   EXPECT_EQ(closed_repo.count_pending().error().code, ErrorCode::db_error);
 }
+
+TEST(AlertRepoTest, FiltersRecentRowsAndRequeuesForManualRetry) {
+  TempDbPath db_path("alert_filter_requeue");
+  Database db = open_migrated(db_path);
+  EventRepo events(db);
+  AlertRepo repo(db);
+  insert_event(events, "evt_1", "cam1", "r1");
+
+  AlertRecord first = make_alert("evt_1", "telegram_a");
+  AlertRecord second = make_alert("evt_1", "webhook_b", "clip_ready");
+  ASSERT_TRUE(repo.enqueue(first).ok());
+  ASSERT_TRUE(repo.enqueue(second).ok());
+  const auto rows = repo.list_recent(10);
+  ASSERT_TRUE(rows.ok() && rows.value().size() == 2U);
+  const std::int64_t first_id = rows.value()[1].id;
+  const std::int64_t second_id = rows.value()[0].id;
+
+  ASSERT_TRUE(repo.record_attempt(first_id, "failed_permanent", 3, std::nullopt, "HTTP 400", 400,
+                                  "2026-01-01T00:05:00.000Z", std::nullopt)
+                  .ok());
+  ASSERT_TRUE(repo.record_attempt(second_id, "sent", 1, std::nullopt, std::nullopt, 200,
+                                  "2026-01-01T00:05:00.000Z", "2026-01-01T00:05:00.000Z")
+                  .ok());
+
+  const auto failed = repo.list_filtered("failed_permanent", std::nullopt, 10);
+  ASSERT_TRUE(failed.ok());
+  ASSERT_EQ(failed.value().size(), 1U);
+  EXPECT_EQ(failed.value()[0].id, first_id);
+  const auto by_channel = repo.list_filtered(std::nullopt, "webhook_b", 10);
+  ASSERT_TRUE(by_channel.ok());
+  ASSERT_EQ(by_channel.value().size(), 1U);
+  EXPECT_EQ(by_channel.value()[0].id, second_id);
+  EXPECT_TRUE(repo.list_filtered("sent", "telegram_a", 10).value().empty());
+
+  // Manual retry moves a failed row back to pending with an immediate due time.
+  ASSERT_TRUE(repo.requeue(first_id, "2026-01-01T01:00:00.000Z").ok());
+  const auto requeued = repo.get(first_id);
+  ASSERT_TRUE(requeued.ok() && requeued.value().has_value());
+  EXPECT_EQ(requeued.value()->status, "pending");
+  EXPECT_EQ(requeued.value()->next_attempt_at_utc, "2026-01-01T01:00:00.000Z");
+  EXPECT_EQ(requeued.value()->attempts, 3);
+  const auto due = repo.list_due("2026-01-01T01:00:00.000Z");
+  ASSERT_TRUE(due.ok());
+  ASSERT_EQ(due.value().size(), 1U);
+  EXPECT_EQ(due.value()[0].id, first_id);
+  EXPECT_EQ(repo.requeue(9999, "t").error().code, ErrorCode::not_found);
+}

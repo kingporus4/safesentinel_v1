@@ -49,6 +49,13 @@ struct AlertDispatcherOptions {
   std::function<std::int64_t()> mono_ms;
 };
 
+struct AlertTestResult {
+  bool ok = false;
+  std::string status = "permanent";  // sent | retryable | permanent
+  int http_status = 0;
+  std::string error;
+};
+
 // Alert Dispatcher (Section 6.12): durable SQLite outbox with idempotent
 // enqueue, severity filters, quiet hours, flood control, retries with
 // backoff/Retry-After, Telegram and HMAC-signed webhook delivery.
@@ -76,7 +83,17 @@ class AlertDispatcher {
   // Maintenance: deletes outbox rows older than 90 days (Section 7.5).
   void purge_old_rows();
 
-  [[nodiscard]] const AlertRuntimeConfig& config() const noexcept;
+  // Hot reload: atomically replaces channels, schedules, rule bindings and
+  // site metadata. In-flight deliveries keep using their configuration
+  // snapshot.
+  void reconfigure(AlertRuntimeConfig config, std::string site_name,
+                   std::string site_timezone);
+
+  // Sends a one-off test notification through a channel without touching the
+  // outbox (POST /api/alerts/test).
+  AlertTestResult test_channel(std::string_view channel_id);
+
+  [[nodiscard]] std::shared_ptr<const AlertRuntimeConfig> config() const;
 
  private:
   struct Impl;

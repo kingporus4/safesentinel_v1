@@ -1,8 +1,12 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -18,6 +22,10 @@
 #include "store/event_repo.hpp"
 #include "store/health_repo.hpp"
 #include "vision/inference.hpp"
+
+namespace sentinel::api {
+class PreviewHub;
+}
 
 namespace sentinel::app {
 
@@ -43,6 +51,9 @@ struct CameraRunnerOptions {
   alert::AlertDispatcher* alert_dispatcher = nullptr;
   // Site timezone for events.started_at_local (Phase 4).
   std::string site_timezone = "UTC";
+  // Phase 5: latest annotated preview JPEG cache (only rendered while a
+  // viewer has requested the camera preview recently).
+  api::PreviewHub* preview_hub = nullptr;
 };
 
 struct ResolvedCameraSource {
@@ -86,7 +97,20 @@ class CameraRunner {
   void request_stop();
   void join();
 
+  // Hot-reload hook (Phase 5): swaps the vision pipeline configuration, the
+  // inference service pointer and the site timezone for this camera without
+  // restarting the media source. Blocks until the camera thread applies the
+  // change (or the runner has stopped).
+  void reconfigure(std::shared_ptr<const VisionPipelineConfig> pipeline_config,
+                   vision::InferenceService* inference_service, std::string site_timezone);
+
  private:
+  struct PendingReconfigure {
+    std::shared_ptr<const VisionPipelineConfig> pipeline_config;
+    vision::InferenceService* inference_service = nullptr;
+    std::string site_timezone;
+  };
+
   void run();
   void wait_until_stopped();
 
@@ -97,6 +121,13 @@ class CameraRunner {
   store::HealthRepo* health_repo_;
   std::atomic<bool> stop_requested_{false};
   std::thread thread_;
+
+  std::mutex reconfigure_mutex_;
+  std::condition_variable reconfigure_ack_cv_;
+  std::optional<PendingReconfigure> pending_reconfigure_;
+  std::uint64_t reconfigure_request_id_ = 0;
+  std::uint64_t reconfigure_ack_id_ = 0;
+  bool runner_finished_ = true;
 };
 
 }  // namespace sentinel::app

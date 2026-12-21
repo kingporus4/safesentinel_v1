@@ -1,3 +1,4 @@
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -10,6 +11,7 @@
 #include "app/cli.hpp"
 #include "app/process_signals.hpp"
 #include "app/runtime.hpp"
+#include "core/env.hpp"
 #include "core/version.hpp"
 
 int main(int argc, char** argv) {
@@ -48,6 +50,23 @@ int main(int argc, char** argv) {
         runtime_options.config_path = options.config_path;
         runtime_options.data_dir = options.data_dir;
         runtime_options.console_logging = true;
+        runtime_options.http_enabled = true;
+        runtime_options.bind_address = options.bind_address;
+        runtime_options.http_port = options.port;
+        if (const auto env_bind = sentinel::core::read_env("SAFE_SENTINEL_BIND_ADDR");
+            env_bind && !env_bind->empty()) {
+          runtime_options.bind_address = *env_bind;
+        }
+        if (const auto env_port = sentinel::core::read_env("SAFE_SENTINEL_PORT");
+            env_port && !env_port->empty()) {
+          unsigned int parsed_port = 0;
+          const char* begin = env_port->c_str();
+          const char* end = begin + env_port->size();
+          const auto [ptr, ec] = std::from_chars(begin, end, parsed_port);
+          if (ec == std::errc{} && ptr == end && parsed_port >= 1 && parsed_port <= 65535) {
+            runtime_options.http_port = static_cast<int>(parsed_port);
+          }
+        }
         sentinel::app::Runtime runtime(std::move(runtime_options));
         std::string error;
         int exit_code = sentinel::app::kExitOk;

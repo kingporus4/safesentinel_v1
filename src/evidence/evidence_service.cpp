@@ -175,6 +175,41 @@ bool write_file_bytes(const std::filesystem::path& path, std::string_view bytes)
   return stream.good();
 }
 
+bool same_settings(const EvidenceSettings& a, const EvidenceSettings& b) {
+  return a.pre_seconds == b.pre_seconds && a.post_seconds == b.post_seconds &&
+         a.max_clip_seconds == b.max_clip_seconds && a.jpeg_quality == b.jpeg_quality &&
+         a.max_width == b.max_width && a.overlay == b.overlay &&
+         a.retention_days == b.retention_days && a.max_storage_gb == b.max_storage_gb &&
+         a.disk_warn_ratio == b.disk_warn_ratio &&
+         a.disk_critical_ratio == b.disk_critical_ratio;
+}
+
+bool same_masks(const std::vector<vision::PrivacyMaskDefinition>& a,
+                const std::vector<vision::PrivacyMaskDefinition>& b) {
+  if (a.size() != b.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (a[i].id != b[i].id || a[i].exclude_from_analysis != b[i].exclude_from_analysis ||
+        a[i].exclude_from_evidence != b[i].exclude_from_evidence ||
+        a[i].polygon.size() != b[i].polygon.size()) {
+      return false;
+    }
+    for (std::size_t p = 0; p < a[i].polygon.size(); ++p) {
+      if (a[i].polygon[p].x != b[i].polygon[p].x || a[i].polygon[p].y != b[i].polygon[p].y) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool same_camera_context(const CameraEvidenceContext& a, const CameraEvidenceContext& b) {
+  return a.camera_id == b.camera_id && a.camera_name == b.camera_name &&
+         a.evidence_fps == b.evidence_fps && same_settings(a.settings, b.settings) &&
+         same_masks(a.privacy_masks, b.privacy_masks);
+}
+
 }  // namespace
 
 struct EvidenceService::Impl {
@@ -1150,7 +1185,17 @@ void EvidenceService::configure_camera(CameraEvidenceContext context) {
   state.ring = std::make_unique<EvidenceRingBuffer>(
       evidence_ring_capacity(state.context.settings.pre_seconds, state.context.evidence_fps));
   std::lock_guard<std::mutex> lock(impl_->mutex);
+  const auto existing = impl_->cameras.find(state.context.camera_id);
+  if (existing != impl_->cameras.end() &&
+      same_camera_context(existing->second.context, state.context)) {
+    return;  // unchanged: keep the existing pre-roll ring buffer
+  }
   impl_->cameras[state.context.camera_id] = std::move(state);
+}
+
+void EvidenceService::remove_camera(std::string_view camera_id) {
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->cameras.erase(std::string(camera_id));
 }
 
 core::Status EvidenceService::start() { return impl_->start(); }

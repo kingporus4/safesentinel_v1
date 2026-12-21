@@ -25,6 +25,10 @@ enum class ErrorCode {
   cancelled,
   resource_exhausted,
   internal_error,
+  unauthorized,
+  forbidden,
+  conflict,
+  rate_limited,
 };
 
 // Canonical lower_snake_case name, e.g. "invalid_argument".

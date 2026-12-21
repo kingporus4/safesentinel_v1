@@ -110,6 +110,10 @@ class Database {
   // Runs PRAGMA quick_check and succeeds only when SQLite reports "ok".
   Status quick_check() const;
 
+  // Online backup of the main database into `destination` using the SQLite
+  // backup API (consistent snapshot while WAL connections keep running).
+  Status backup_to(const std::filesystem::path& destination) const;
+
   [[nodiscard]] bool is_open() const noexcept { return db_ != nullptr; }
   [[nodiscard]] sqlite3* handle() const noexcept { return db_; }
   [[nodiscard]] std::int64_t last_insert_rowid() const;

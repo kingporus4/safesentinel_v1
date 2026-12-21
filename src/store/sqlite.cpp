@@ -372,6 +372,55 @@ std::int64_t Database::last_insert_rowid() const {
   return db_ != nullptr ? sqlite3_last_insert_rowid(db_) : 0;
 }
 
+Status Database::backup_to(const std::filesystem::path& destination) const {
+  if (db_ == nullptr) {
+    return not_open_status("backup_to");
+  }
+  if (destination.empty()) {
+    return Status::error(ErrorCode::invalid_argument, "backup destination is empty", "backup_to");
+  }
+  std::error_code ec;
+  const std::filesystem::path parent = destination.parent_path();
+  if (!parent.empty()) {
+    std::filesystem::create_directories(parent, ec);
+    if (ec) {
+      return Status::error(ErrorCode::io_error,
+                           "cannot create backup directory: " + ec.message(), "backup_to");
+    }
+  }
+  sqlite3* dest = nullptr;
+  const int open_rc = sqlite3_open(destination.string().c_str(), &dest);
+  if (open_rc != SQLITE_OK) {
+    const std::string message = dest != nullptr ? sqlite_message(dest) : sqlite3_errstr(open_rc);
+    if (dest != nullptr) {
+      sqlite3_close(dest);
+    }
+    return Status::error(ErrorCode::db_error, "cannot open backup destination: " + message,
+                         "backup_to");
+  }
+  sqlite3_backup* backup = sqlite3_backup_init(dest, "main", db_, "main");
+  if (backup == nullptr) {
+    const std::string message = sqlite_message(dest);
+    sqlite3_close(dest);
+    return Status::error(ErrorCode::db_error, "cannot start backup: " + message, "backup_to");
+  }
+  int rc = sqlite3_backup_step(backup, -1);
+  if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) {
+    (void)sqlite3_sleep(250);
+    rc = sqlite3_backup_step(backup, -1);
+  }
+  const int finish_rc = sqlite3_backup_finish(backup);
+  const std::string dest_message = sqlite_message(dest);
+  sqlite3_close(dest);
+  if (rc != SQLITE_DONE || finish_rc != SQLITE_OK) {
+    return Status::error(ErrorCode::db_error,
+                         "backup failed: " +
+                             (dest_message.empty() ? std::string(sqlite3_errstr(rc)) : dest_message),
+                         "backup_to");
+  }
+  return Status::success();
+}
+
 int Database::changes() const { return db_ != nullptr ? sqlite3_changes(db_) : 0; }
 
 }  // namespace sentinel::store

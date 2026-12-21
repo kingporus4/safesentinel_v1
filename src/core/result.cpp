@@ -30,6 +30,14 @@ std::string_view to_string(ErrorCode code) noexcept {
       return "resource_exhausted";
     case ErrorCode::internal_error:
       return "internal_error";
+    case ErrorCode::unauthorized:
+      return "unauthorized";
+    case ErrorCode::forbidden:
+      return "forbidden";
+    case ErrorCode::conflict:
+      return "conflict";
+    case ErrorCode::rate_limited:
+      return "rate_limited";
   }
   return "unknown";
 }
