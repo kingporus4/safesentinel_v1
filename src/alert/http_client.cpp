@@ -29,6 +29,9 @@ namespace {
 
 constexpr std::size_t kMaxResponseBodyBytes = 1024U * 1024U;
 
+#ifdef _WIN32
+// URL parsing is only needed by the WinHTTP client (libcurl parses URLs
+// itself on POSIX).
 struct ParsedUrl {
   bool valid = false;
   std::string scheme;
@@ -113,6 +116,7 @@ ParsedUrl parse_url(std::string_view url) {
   out.valid = true;
   return out;
 }
+#endif
 
 #ifndef _WIN32
 
