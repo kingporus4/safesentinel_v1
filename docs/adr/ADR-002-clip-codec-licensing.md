@@ -100,3 +100,13 @@ Additional rules:
 - **Phase 0 status:** decision recorded and `ClipEncoder` interface locked in
   `src/evidence/clip_encoder.hpp`; encoder implementations and playback
   validation arrive in Phase 4/7. Phase 0 ships no clip encoder.
+- **Phase 4 status:** the FFmpeg libav implementation is in
+  `src/evidence/ffmpeg_clip_encoder.cpp` (`FfmpegClipEncoder`): JPEG frames are
+  converted with libswscale, encoded with `libopenh264` (H.264 yuv420p, MP4
+  with `movflags=+faststart`), then `mpeg4` (MP4) and `mjpeg` (AVI, YUVJ420P)
+  fallbacks. Startup probes candidates in this order (`clip_encoder_available`,
+  `create_available_clip_encoders`); `EvidenceService` records the selected
+  chain, retries once across it, writes `<final>.tmp` and finalizes atomically.
+  Unit tests decode the generated MP4/AVI files with libavformat/libavcodec
+  and check `moov` precedes `mdat`; the five-player manual playback matrix and
+  the OpenH264 legal review remain open gates before GA.

@@ -9,7 +9,7 @@ passively in read-only mode, and puts visual evidence behind every alert
 The locked design baseline is
 [`SYSTEM_ARCHITECTURE_AND_PLAN.md`](SYSTEM_ARCHITECTURE_AND_PLAN.md) (v1.2).
 
-## Status: Phase 3 - Geometry, Schedules, Rule Engine
+## Status: Phase 4 - Event Store, Evidence, Alerts
 
 Implemented and covered by tests:
 
@@ -143,26 +143,79 @@ Implemented and covered by tests:
   of running blind. `--simulate-video --config` emits a deterministic `events`
   array (confirmed/updated/closed, ULID ids from a synthetic epoch) alongside
   `tracks` and `zones`.
+- Evidence and alerts (Phase 4):
+  - Event store lifecycle: `EventRepo` now exposes evidence, notification and
+    acknowledgement columns plus crash-recovery helpers (`close_active_events`,
+    `mark_interrupted_clips`); new `AlertRepo` outbox and `SystemEventRepo`
+    over the existing v1 schema (no migration needed).
+  - Evidence Service (`sentinel::evidence`, Sections 6.11 / 8.10 / 10.3):
+    - Per-camera JPEG pre-roll ring buffer sized `ceil(pre_seconds *
+      evidence_fps) + 1`, fed by a bounded encode worker (64-frame FIFO queue,
+      newest frames encoded to `<= max_width`, drop + metric when full, never
+      blocking the camera loop). Evidence privacy masks and overlays (boxes,
+      class/track, camera, timestamp) are burned in on the worker thread.
+    - Atomic snapshot at event confirmation
+      (`snapshots/YYYY/MM/DD/<event_id>.jpg`, site-local date; full analysis
+      resolution with rule name/time banner; written `.tmp` -> rename).
+    - Post-roll spool in `data/tmp/event_<id>/`; clip assembly via the ADR-002
+      fallback chain (`libopenh264` H.264 in MP4 with `+faststart` -> native
+      `mpeg4` in MP4 -> `mjpeg` in AVI), retried once across the chain and
+      finalized atomically; `clip_status` transitions
+      `pending -> ready | failed | skipped_disk_pressure` with no GPL codecs.
+    - Startup recovery: stale spool dirs/`.tmp` files removed, active events
+      closed (`closed_by_restart`), pending clips marked `failed`
+      (`interrupted_clips`), with `system_events` entries.
+    - Retention purge (`retention_days`, default 30) nulls purged paths while
+      keeping event history; `max_storage_gb` budget and 80/90% disk watermarks
+      pause clip assembly and purge oldest clips (low severity first).
+  - Alert Dispatcher (`sentinel::alert`, Section 6.12): durable SQLite outbox
+    with `event:channel:purpose` idempotency keys, per-channel severity
+    filters, quiet-hours schedules (non-critical suppressed, critical always
+    delivered), per camera/rule `max_alerts_per_hour` flood control
+    (`suppressed` rows + metric, events always kept), retries with backoff
+    1 s / 5 s / 30 s / 2 min / 10 min / 30 min (8 attempts default, honoring
+    `Retry-After`), permanent-vs-retryable classification, Telegram
+    `sendPhoto`/`sendVideo`/`sendMessage` (global 1 msg/s rate limit) and
+    generic webhook channels, configurable templates, and `clip_ready` /
+    `event_closed` follow-ups.
+  - Webhook deliveries POST the Section 7.3 event JSON with
+    `X-SafeSentinel-Timestamp` (Unix seconds) and `X-SafeSentinel-Signature` =
+    hex HMAC-SHA256(secret, `"<timestamp>.<body>"`), plus
+    `X-SafeSentinel-Event` and `X-SafeSentinel-Purpose`; optional
+    `snapshot_base64` and `public_base_url` snapshot/clip links. Documented in
+    `docs/phase4-evidence-and-alerts.md`.
+  - Platform HTTP client: WinHTTP on Windows, libcurl on Linux (TLS
+    verification enabled); cpp-httplib v0.72.0 (MIT, hash-pinned) provides the
+    mock Telegram/webhook servers in integration tests and is ready for the
+    Phase 5 embedded API.
+  - Runtime `run` wiring: sampled evidence frames feed the ring buffer, rule
+    confirmation writes the snapshot and opens the clip session, clip-ready
+    callbacks and event closes enqueue outbox rows, the dispatcher runs in the
+    background, and startup recovery runs before cameras start.
 
 Not yet implemented:
 
-- Phase 4/5: evidence ring buffer, snapshots and clip encoding, alert outbox
-  delivery, embedded HTTP API/Web UI. `--diagnostics` still exits with code 3.
+- Phase 5: embedded HTTP API/Web UI. `--diagnostics` still exits with code 3.
 - Phase 6 baseline layer: statistical accumulators feeding the R8
   `baseline_anomaly` evaluator are not wired yet (the engine accepts synthetic
   `BaselineEvaluation` inputs and the evaluator is unit-tested).
 - Phase 2/3 gate leftovers: T1-like mini-PC benchmark and tuning, 24 h
   real-footage threshold review, rule-state persistence across process
-  restarts (active rows are closed on clean stop; crash recovery of active rows
-  lands with the event/evidence service in Phase 4).
+  restarts (crashed active events are closed by Phase 4 startup recovery;
+  in-flight rule state is not resumed).
+- Phase 4 manual gates: codec playback matrix (Chrome/Edge/Firefox HTML5
+  video, VLC, Windows Media Player) and clean-VM walking-skeleton install;
+  local CI runs the simulated end-to-end path (camera -> rule -> snapshot ->
+  clip -> signed mock webhook, including recovery across restart).
 - Phase 1 packaging smoke (Windows MSI / Linux `.deb` prototypes and service
   install on clean VMs).
 
 ## Prerequisites
 
 - CMake 3.25+, Ninja, and a C++20 compiler (GCC 12+, Clang 16+, or MSVC 2022).
-- Linux: `libsodium-dev` and FFmpeg libav development packages:
-  `sudo apt-get install -y libsodium-dev ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev`.
+- Linux: `libsodium-dev`, `libcurl4-openssl-dev`, and FFmpeg libav development
+  packages:
+  `sudo apt-get install -y libsodium-dev libcurl4-openssl-dev ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev`.
   Windows: no extra install. libsodium 1.0.22, OpenCV 4.14.0, the LGPL FFmpeg
   shared archive and ONNX Runtime 1.32.0 CPU are fetched automatically
   (ONNX Runtime is downloaded and hash-verified on Linux too).
@@ -393,9 +446,10 @@ docs/adr/     architecture decision records
 licenses/     third-party license texts
 models/       model manifest (binaries excluded; fetch/export with checksum)
 src/core/     foundational utilities (result, time, ids, crypto, logging, config)
-src/store/    SQLite wrapper, migrations, HealthRepo, EventRepo
+src/store/    SQLite wrapper, migrations, HealthRepo, EventRepo, SystemEventRepo,
+              AlertRepo
 src/app/      CLI, validate-config, StreamHealthReporter, runtime, CameraPipeline,
-              vision/rule config parsing, --simulate-video
+              vision/rule/evidence config parsing, --simulate-video
 src/media/    IFrameSource contract, SSFR wire format, ChildProcess, FrameSampler,
               ProcessFfmpegSource, FileSource, TestVideoSource, error classifier
 src/media_child/  isolated FFmpeg libav decode child executable
@@ -407,14 +461,18 @@ src/geom/     polygons, anchor/line/direction geometry, homography, timezone
 src/rules/    rule definitions/config, evaluators R1-R8, StationaryMemory,
               rule engine state machine, event lifecycle, scoring
 src/baseline/ statistical baseline
-src/evidence/ evidence ring buffer, clip encoding, retention
-src/alert/    alert dispatcher and channels
+src/evidence/ evidence ring buffer, overlays/JPEG, atomic files, FFmpeg libav clip
+              encoder (libopenh264/mpeg4/mjpeg), EvidenceService (snapshots,
+              spool, retention, watermarks, recovery)
+src/alert/    alert outbox dispatcher, Telegram/webhook channels, templates,
+              HMAC payload signing, WinHTTP/libcurl HTTP client
 src/verify/   optional VLM verification contract
 src/api/      embedded HTTP server and web UI backend
 docs/benchmarks/  Phase 2 reference benchmark reports
 scripts/      local RTSP loop rig (MediaMTX v1.22.1 + FFmpeg publisher)
-tests/        unit tests, golden fixtures, integration tests, test helper
-              executables, vision bench/tools, mocks/perf placeholders
+tests/        unit tests, golden fixtures, integration tests (media pipeline,
+              mock Telegram/webhook HTTP delivery), test helper executables,
+              vision bench/tools
 tools/        model export, vision fixture generation, license checks
 ```
 
@@ -423,6 +481,7 @@ tools/        model export, vision fixture generation, license checks
 - Architecture and roadmap: `SYSTEM_ARCHITECTURE_AND_PLAN.md`
 - Decisions: `docs/adr/ADR-001-media-isolation.md`,
   `docs/adr/ADR-002-clip-codec-licensing.md`
+- Phase 4 evidence and alerts: `docs/phase4-evidence-and-alerts.md`
 - Third-party licenses and obligations: `THIRD_PARTY_NOTICES.md` and
   `licenses/`
 - Licensing policy: no GPL/AGPL components in the default build; the default

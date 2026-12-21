@@ -71,6 +71,14 @@ sentinel_add_unit_test(store_event_repo_test
   SOURCES unit/store/event_repo_test.cpp
   LIBRARIES sentinel::store
 )
+sentinel_add_unit_test(store_system_event_repo_test
+  SOURCES unit/store/system_event_repo_test.cpp
+  LIBRARIES sentinel::store
+)
+sentinel_add_unit_test(store_alert_repo_test
+  SOURCES unit/store/alert_repo_test.cpp
+  LIBRARIES sentinel::store
+)
 sentinel_add_unit_test(app_cli_test
   SOURCES unit/app/cli_test.cpp
   LIBRARIES sentinel::app
@@ -97,7 +105,7 @@ target_compile_definitions(app_camera_runner_test PRIVATE
 add_dependencies(app_camera_runner_test sentinel-media-child)
 sentinel_add_unit_test(app_runtime_test
   SOURCES unit/app/runtime_test.cpp
-  LIBRARIES sentinel::app
+  LIBRARIES sentinel::app httplib::httplib
 )
 target_compile_definitions(app_runtime_test PRIVATE
   SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
@@ -105,6 +113,10 @@ target_compile_definitions(app_runtime_test PRIVATE
 add_dependencies(app_runtime_test sentinel-media-child)
 sentinel_add_unit_test(app_vision_config_test
   SOURCES unit/app/vision_config_test.cpp
+  LIBRARIES sentinel::app
+)
+sentinel_add_unit_test(app_evidence_config_test
+  SOURCES unit/app/evidence_config_test.cpp
   LIBRARIES sentinel::app
 )
 sentinel_add_unit_test(app_simulate_video_test
@@ -168,6 +180,47 @@ sentinel_add_unit_test(vision_motion_gate_test
 sentinel_add_unit_test(vision_inference_test
   SOURCES unit/vision/inference_test.cpp
   LIBRARIES sentinel::vision
+)
+
+sentinel_add_unit_test(evidence_atomic_file_test
+  SOURCES unit/evidence/atomic_file_test.cpp
+  LIBRARIES sentinel::evidence
+)
+sentinel_add_unit_test(evidence_overlay_test
+  SOURCES unit/evidence/overlay_test.cpp
+  LIBRARIES sentinel::evidence
+)
+sentinel_add_unit_test(evidence_ring_buffer_test
+  SOURCES unit/evidence/ring_buffer_test.cpp
+  LIBRARIES sentinel::evidence
+)
+sentinel_add_unit_test(evidence_clip_encoder_test
+  SOURCES unit/evidence/clip_encoder_test.cpp
+  LIBRARIES sentinel::evidence
+)
+sentinel_add_unit_test(evidence_service_test
+  SOURCES unit/evidence/evidence_service_test.cpp
+  LIBRARIES sentinel::evidence
+)
+sentinel_add_unit_test(alert_config_test
+  SOURCES unit/alert/alert_config_test.cpp
+  LIBRARIES sentinel::alert
+)
+sentinel_add_unit_test(alert_payload_test
+  SOURCES unit/alert/alert_payload_test.cpp
+  LIBRARIES sentinel::alert
+)
+sentinel_add_unit_test(alert_channel_test
+  SOURCES unit/alert/alert_channel_test.cpp
+  LIBRARIES sentinel::alert
+)
+sentinel_add_unit_test(alert_dispatcher_test
+  SOURCES unit/alert/alert_dispatcher_test.cpp
+  LIBRARIES sentinel::alert
+)
+sentinel_add_unit_test(alert_http_integration_test
+  SOURCES integration/alert_http_integration_test.cpp
+  LIBRARIES sentinel::alert httplib::httplib
 )
 
 sentinel_add_unit_test(track_kalman_test

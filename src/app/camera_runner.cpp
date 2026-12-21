@@ -172,8 +172,29 @@ void CameraRunner::run() {
           pipeline->apply_detections(result.detections, result.timestamp_mono_ms);
         }
       };
+      const auto boxes_for_event = [](const std::vector<track::Track>& tracks,
+                                      const std::vector<std::uint64_t>& subject_ids) {
+        std::vector<evidence::OverlayBox> boxes;
+        for (const track::Track& track : tracks) {
+          if (track.state == track::TrackState::removed) {
+            continue;
+          }
+          evidence::OverlayBox box;
+          box.x1 = track.box.x1;
+          box.y1 = track.box.y1;
+          box.x2 = track.box.x2;
+          box.y2 = track.box.y2;
+          box.label = track.class_name + " #" + std::to_string(track.id);
+          const bool is_subject =
+              std::find(subject_ids.begin(), subject_ids.end(), track.id) != subject_ids.end();
+          box.highlight = is_subject || track.state == track::TrackState::confirmed;
+          boxes.push_back(std::move(box));
+        }
+        return boxes;
+      };
       const auto persist_events = [&](const std::vector<rules::RuleEvent>& events,
-                                      std::int64_t wall_ms) {
+                                      std::int64_t wall_ms, const cv::Mat& confirmation_bgr,
+                                      const std::vector<track::Track>& tracks_snapshot) {
         if (events.empty()) {
           return;
         }
@@ -188,52 +209,84 @@ void CameraRunner::run() {
                            {"zone_id", event.zone_id},
                            {"severity", std::string(rules::to_string(event.severity))}});
           }
-          if (options_.event_repo == nullptr) {
-            continue;
-          }
           const std::string subjects_json =
               nlohmann::json{{"track_ids", event.track_ids}}.dump();
-          core::Status status = core::Status::success();
-          switch (event.kind) {
-            case rules::RuleEventKind::confirmed: {
-              store::EventRecord record;
-              record.id = event.event_id;
-              record.camera_id = event.camera_id.empty() ? config_.id : event.camera_id;
-              if (!event.zone_id.empty()) {
-                record.zone_id = event.zone_id;
+          if (options_.event_repo != nullptr) {
+            core::Status status = core::Status::success();
+            switch (event.kind) {
+              case rules::RuleEventKind::confirmed: {
+                store::EventRecord record;
+                record.id = event.event_id;
+                record.camera_id = event.camera_id.empty() ? config_.id : event.camera_id;
+                if (!event.zone_id.empty()) {
+                  record.zone_id = event.zone_id;
+                }
+                record.rule_id = event.rule_id;
+                record.rule_name = event.rule_name;
+                record.rule_type = event.rule_type;
+                record.severity = std::string(rules::to_string(event.severity));
+                record.event_state = "active";
+                record.score = event.score;
+                record.reason = event.reason;
+                record.started_at_utc = core::format_utc_ms(event.started_utc_ms);
+                const auto local =
+                    core::format_local_ms(event.started_utc_ms, options_.site_timezone);
+                if (local) {
+                  record.started_at_local = local.value();
+                }
+                record.subjects_json = subjects_json;
+                record.metrics_json = event.metrics.dump();
+                record.model_id = pipeline_config.model.model_id;
+                record.created_at_utc = utc_text;
+                record.updated_at_utc = utc_text;
+                status = options_.event_repo->insert(record);
+                break;
               }
-              record.rule_id = event.rule_id;
-              record.rule_name = event.rule_name;
-              record.rule_type = event.rule_type;
-              record.severity = std::string(rules::to_string(event.severity));
-              record.event_state = "active";
-              record.score = event.score;
-              record.reason = event.reason;
-              record.started_at_utc = core::format_utc_ms(event.started_utc_ms);
-              record.subjects_json = subjects_json;
-              record.metrics_json = event.metrics.dump();
-              record.model_id = pipeline_config.model.model_id;
-              record.created_at_utc = utc_text;
-              record.updated_at_utc = utc_text;
-              status = options_.event_repo->insert(record);
-              break;
+              case rules::RuleEventKind::updated:
+                status = options_.event_repo->update_progress(
+                    event.event_id, std::string(rules::to_string(event.severity)),
+                    std::optional<double>(event.score), event.reason, event.metrics.dump(),
+                    subjects_json, utc_text);
+                break;
+              case rules::RuleEventKind::closed:
+                status = options_.event_repo->close(event.event_id, utc_text);
+                break;
             }
-            case rules::RuleEventKind::updated:
-              status = options_.event_repo->update_progress(
-                  event.event_id, std::string(rules::to_string(event.severity)),
-                  std::optional<double>(event.score), event.reason, event.metrics.dump(),
-                  subjects_json, utc_text);
-              break;
-            case rules::RuleEventKind::closed:
-              status = options_.event_repo->close(event.event_id, utc_text);
-              break;
+            if (!status && logger_ != nullptr) {
+              logger_->warn("rules", "failed to persist rule event",
+                            {{"camera_id", config_.id},
+                             {"event_id", event.event_id},
+                             {"error_code", std::string(core::to_string(status.error().code))},
+                             {"detail", status.error().describe()}});
+            }
           }
-          if (!status && logger_ != nullptr) {
-            logger_->warn("rules", "failed to persist rule event",
-                          {{"camera_id", config_.id},
-                           {"event_id", event.event_id},
-                           {"error_code", std::string(core::to_string(status.error().code))},
-                           {"detail", status.error().describe()}});
+          if (options_.evidence_service != nullptr) {
+            if (event.kind == rules::RuleEventKind::confirmed) {
+              evidence::EvidenceEventStart start;
+              start.camera_id = config_.id;
+              start.event_id = event.event_id;
+              start.rule_name = event.rule_name;
+              start.bgr = confirmation_bgr;
+              start.boxes = boxes_for_event(tracks_snapshot, event.track_ids);
+              start.confirmed_wall_ms = wall_ms;
+              const core::Status begun =
+                  options_.evidence_service->begin_event(std::move(start));
+              if (!begun && logger_ != nullptr) {
+                logger_->warn("evidence", "failed to start evidence session",
+                              {{"camera_id", config_.id},
+                               {"event_id", event.event_id},
+                               {"detail", begun.error().describe()}});
+              }
+            } else if (event.kind == rules::RuleEventKind::closed) {
+              options_.evidence_service->end_event(event.event_id, wall_ms);
+            }
+          }
+          if (options_.alert_dispatcher != nullptr) {
+            if (event.kind == rules::RuleEventKind::confirmed) {
+              options_.alert_dispatcher->on_event_confirmed(event.event_id);
+            } else if (event.kind == rules::RuleEventKind::closed) {
+              options_.alert_dispatcher->on_event_closed(event.event_id);
+            }
           }
         }
       };
@@ -244,6 +297,16 @@ void CameraRunner::run() {
         drain_inference();
         if (got_frame) {
           const media::FrameSelection selection = sampler.select(frame);
+          if (selection.evidence && options_.evidence_service != nullptr) {
+            evidence::EvidenceFrameInput evidence_input;
+            evidence_input.capture_wall_ms =
+                frame.recv_wall_ms > 0 ? frame.recv_wall_ms : core::utc_now_ms();
+            evidence_input.frame_seq = frame.seq;
+            evidence_input.boxes =
+                evidence::overlay_boxes_from_tracks(pipeline->tracker().tracks());
+            options_.evidence_service->offer_frame(config_.id, frame.bgr,
+                                                   std::move(evidence_input));
+          }
           if (selection.analysis) {
             const std::int64_t timeline_ms = frame.recv_mono_ms;
             last_timeline_ms = timeline_ms;
@@ -263,8 +326,12 @@ void CameraRunner::run() {
             const std::int64_t wall_ms = core::utc_now_ms();
             const std::vector<rules::RuleEvent> events =
                 pipeline->evaluate_rules(timeline_ms, wall_ms);
-            persist_events(events, wall_ms);
+            const std::vector<track::Track> tracks_snapshot = pipeline->tracker().tracks();
+            persist_events(events, wall_ms, frame.bgr, tracks_snapshot);
           }
+        }
+        if (options_.evidence_service != nullptr) {
+          options_.evidence_service->tick(core::utc_now_ms());
         }
         const media::SourceHealth health = source.health();
         reporter.update(health);
@@ -273,7 +340,8 @@ void CameraRunner::run() {
         }
       }
       const std::int64_t wall_ms = core::utc_now_ms();
-      persist_events(pipeline->finish(last_timeline_ms, wall_ms), wall_ms);
+      persist_events(pipeline->finish(last_timeline_ms, wall_ms), wall_ms, cv::Mat{},
+                     pipeline->tracker().tracks());
     } else {
       while (!stop_requested_.load(std::memory_order_relaxed)) {
         media::Frame frame;

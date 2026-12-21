@@ -133,6 +133,46 @@ bool is_valid_iana_timezone(std::string_view name) {
   }
 }
 
+Result<int> utc_offset_minutes_at(UtcMs utc_ms, std::string_view timezone) {
+  try {
+    const std::chrono::time_zone* zone = std::chrono::locate_zone(std::string(timezone));
+    const auto instant =
+        std::chrono::sys_time<std::chrono::milliseconds>(std::chrono::milliseconds{utc_ms});
+    const std::chrono::sys_info info = zone->get_info(instant);
+    return static_cast<int>(
+        std::chrono::duration_cast<std::chrono::minutes>(info.offset).count());
+  } catch (const std::exception&) {
+    return Result<int>::failure(ErrorCode::invalid_argument,
+                                "unknown IANA timezone '" + std::string(timezone) + "'", "time");
+  }
+}
+
+Result<std::string> format_local_ms(UtcMs utc_ms, std::string_view timezone) {
+  const Result<int> offset = utc_offset_minutes_at(utc_ms, timezone);
+  if (!offset) {
+    return offset.error();
+  }
+  return format_with_offset_ms(utc_ms, offset.value());
+}
+
+Result<std::string> local_date_path(UtcMs utc_ms, std::string_view timezone) {
+  const Result<int> offset = utc_offset_minutes_at(utc_ms, timezone);
+  if (!offset) {
+    return offset.error();
+  }
+  int millis = 0;
+  const CivilDateTime civil =
+      split_ms(utc_ms + static_cast<std::int64_t>(offset.value()) * kMsPerMinute, millis);
+  char buffer[32];
+  const int written =
+      std::snprintf(buffer, sizeof(buffer), "%04d/%02d/%02d", civil.year, civil.month, civil.day);
+  if (written < 0) {
+    return Result<std::string>::failure(ErrorCode::internal_error,
+                                        "cannot format local date path", "time");
+  }
+  return std::string(buffer, static_cast<std::size_t>(written));
+}
+
 std::string format_utc_ms(UtcMs utc_ms) {
   int millis = 0;
   const CivilDateTime civil = split_ms(utc_ms, millis);

@@ -48,7 +48,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsodium-dev ninja-build ffmpeg \
-            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev
       - name: Configure
         run: cmake --preset linux-release
       - name: Build
@@ -78,7 +78,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsodium-dev ninja-build ffmpeg \
-            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build

@@ -114,6 +114,36 @@ TEST(TimeTest, DateValidation) {
   EXPECT_FALSE(is_valid_date(2026, 1, 0));
 }
 
+TEST(TimeTest, ConvertsToSiteLocalTimeAndDatePaths) {
+  const UtcMs instant = parse_utc_ms("2026-12-20T21:14:03.212Z").value();
+  EXPECT_EQ(format_local_ms(instant, "UTC").value(), "2026-12-20T21:14:03.212+00:00");
+  EXPECT_EQ(format_local_ms(instant, "Asia/Kolkata").value(), "2026-12-21T02:44:03.212+05:30");
+  EXPECT_EQ(local_date_path(instant, "UTC").value(), "2026/12/20");
+  EXPECT_EQ(local_date_path(instant, "Asia/Kolkata").value(), "2026/12/21");
+
+  // Local date can move backwards into the previous day for negative offsets.
+  const UtcMs after_midnight_utc = parse_utc_ms("2026-12-21T02:00:00.000Z").value();
+  EXPECT_EQ(local_date_path(after_midnight_utc, "America/New_York").value(), "2026/12/20");
+  EXPECT_EQ(format_local_ms(after_midnight_utc, "America/New_York").value(),
+            "2026-12-20T21:00:00.000-05:00");
+
+  // Daylight saving transitions follow the tz database.
+  const UtcMs winter = parse_utc_ms("2026-01-15T12:00:00.000Z").value();
+  const UtcMs summer = parse_utc_ms("2026-07-04T12:00:00.000Z").value();
+  EXPECT_EQ(utc_offset_minutes_at(winter, "America/New_York").value(), -300);
+  EXPECT_EQ(utc_offset_minutes_at(summer, "America/New_York").value(), -240);
+  EXPECT_EQ(format_local_ms(winter, "America/New_York").value(), "2026-01-15T07:00:00.000-05:00");
+  EXPECT_EQ(format_local_ms(summer, "America/New_York").value(), "2026-07-04T08:00:00.000-04:00");
+}
+
+TEST(TimeTest, LocalTimeRejectsUnknownTimezones) {
+  const auto offset = utc_offset_minutes_at(0, "Mars/Olympus_Mons");
+  ASSERT_FALSE(offset);
+  EXPECT_EQ(offset.error().code, ErrorCode::invalid_argument);
+  EXPECT_FALSE(format_local_ms(0, "Mars/Olympus_Mons"));
+  EXPECT_FALSE(local_date_path(0, "Mars/Olympus_Mons"));
+}
+
 TEST(TimeTest, ClocksAdvance) {
   const UtcMs wall_before = utc_now_ms();
   const MonoMs mono_before = mono_now_ms();

@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
   "name": "safe-sentinel",
   "version-string": "0.1.0",
-  "description": "Safe Sentinel - CCTV anomaly detection node (foundation + media ingest dependencies)",
+  "description": "Safe Sentinel - CCTV anomaly detection node (foundation, media ingest, vision, rules, evidence and alerts dependencies)",
   "builtin-baseline": "9818f30a97c7d9a6e00fc86708cd065773d16ec8",
   "dependencies": [
     "nlohmann-json",
@@ -13,6 +13,8 @@
     "opencv",
     "ffmpeg",
     "onnxruntime",
+    "cpp-httplib",
+    "curl",
     "gtest"
   ]
 }

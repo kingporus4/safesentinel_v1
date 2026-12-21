@@ -24,6 +24,12 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(CompilerWarnings)
 include(Sanitizers)
 
+if(WIN32)
+  # Windows 10+ target: WinHTTP automatic proxy selection and cpp-httplib's
+  # CreateFile2 usage require the Windows 10 API level.
+  add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
+endif()
+
 # ---------------------------------------------------------------------------
 # Version embedding: project version + git SHA (SYSTEM_ARCHITECTURE_AND_PLAN 14.2)
 # ---------------------------------------------------------------------------

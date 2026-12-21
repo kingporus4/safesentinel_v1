@@ -7,11 +7,13 @@
 #include <string_view>
 #include <thread>
 
+#include "alert/alert_dispatcher.hpp"
 #include "app/inference_router.hpp"
 #include "app/runtime_config.hpp"
 #include "app/vision_config.hpp"
 #include "core/logging.hpp"
 #include "core/metrics.hpp"
+#include "evidence/evidence_service.hpp"
 #include "media/process_ffmpeg_source.hpp"
 #include "store/event_repo.hpp"
 #include "store/health_repo.hpp"
@@ -33,6 +35,14 @@ struct CameraRunnerOptions {
   InferenceResultRouter* inference_router = nullptr;
   vision::InferenceService* inference_service = nullptr;
   store::EventRepo* event_repo = nullptr;  // optional; events are logged when null
+  // Phase 4 evidence service (optional): feeds sampled evidence frames and
+  // opens snapshot/clip sessions on confirmed rule events.
+  evidence::EvidenceService* evidence_service = nullptr;
+  // Phase 4 alert dispatcher (optional): enqueues outbox rows for confirmed
+  // and closed rule events.
+  alert::AlertDispatcher* alert_dispatcher = nullptr;
+  // Site timezone for events.started_at_local (Phase 4).
+  std::string site_timezone = "UTC";
 };
 
 struct ResolvedCameraSource {

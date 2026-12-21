@@ -382,6 +382,39 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
+# cpp-httplib v0.72.0 (MIT): header-only HTTP server/client. Used for the mock
+# alert servers in tests and the embedded API server (Phase 5). TLS is not
+# enabled for this target; alert delivery uses the platform HTTP client
+# (WinHTTP / libcurl).
+# ---------------------------------------------------------------------------
+FetchContent_Declare(cpp_httplib
+  URL https://github.com/yhirose/cpp-httplib/archive/refs/tags/v0.72.0.tar.gz
+  URL_HASH SHA256=9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+set(HTTPLIB_COMPILE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_TEST OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_WOLFSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_MBEDTLS_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(cpp_httplib)
+if(TARGET httplib::httplib)
+  set_target_properties(httplib::httplib PROPERTIES SYSTEM TRUE)
+endif()
+
+# ---------------------------------------------------------------------------
+# Platform HTTP client runtime for alert delivery: WinHTTP on Windows,
+# libcurl (OpenSSL) on POSIX.
+# ---------------------------------------------------------------------------
+if(NOT WIN32)
+  find_package(CURL REQUIRED)
+endif()
+
+# ---------------------------------------------------------------------------
 # GoogleTest 1.17.0 (tests only, never shipped)
 # ---------------------------------------------------------------------------
 if(SENTINEL_BUILD_TESTS)

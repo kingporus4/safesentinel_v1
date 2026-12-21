@@ -13,8 +13,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include "alert/alert_config.hpp"
+#include "alert/alert_dispatcher.hpp"
 #include "app/camera_runner.hpp"
 #include "app/cli.hpp"
+#include "app/evidence_config.hpp"
 #include "app/inference_router.hpp"
 #include "app/runtime_config.hpp"
 #include "app/vision_config.hpp"
@@ -24,10 +27,13 @@
 #include "core/redact.hpp"
 #include "core/result.hpp"
 #include "core/version.hpp"
+#include "evidence/evidence_service.hpp"
+#include "store/alert_repo.hpp"
 #include "store/event_repo.hpp"
 #include "store/health_repo.hpp"
 #include "store/migrations.hpp"
 #include "store/sqlite.hpp"
+#include "store/system_event_repo.hpp"
 #include "vision/detector_model.hpp"
 #include "vision/inference.hpp"
 #include "vision/onnx_runtime_backend.hpp"
@@ -116,6 +122,10 @@ struct Runtime::Impl {
   std::unique_ptr<store::Database> db;
   std::unique_ptr<store::HealthRepo> health_repo;
   std::unique_ptr<store::EventRepo> event_repo;
+  std::unique_ptr<store::SystemEventRepo> system_event_repo;
+  std::unique_ptr<store::AlertRepo> alert_repo;
+  std::unique_ptr<alert::AlertDispatcher> alert_dispatcher;
+  std::unique_ptr<evidence::EvidenceService> evidence_service;
   std::unique_ptr<InferenceResultRouter> inference_router;
   std::vector<std::unique_ptr<vision::InferenceService>> inference_services;
   std::vector<std::shared_ptr<vision::DetectorModel>> models;
@@ -124,6 +134,15 @@ struct Runtime::Impl {
   bool running = false;
 
   void release_analysis_resources() {
+    if (evidence_service) {
+      evidence_service->stop();
+      evidence_service.reset();
+    }
+    if (alert_dispatcher) {
+      alert_dispatcher->stop();
+      alert_dispatcher.reset();
+    }
+    alert_repo.reset();
     for (auto& service : inference_services) {
       if (service) {
         service->stop();
@@ -146,6 +165,7 @@ struct Runtime::Impl {
     runners.clear();
     release_analysis_resources();
     health_repo.reset();
+    system_event_repo.reset();
     if (db != nullptr) {
       (void)db->close();
       db.reset();
@@ -196,6 +216,20 @@ bool Runtime::start(std::string& error, int& exit_code) {
   if (!runtime_config) {
     s.fail_start(error, exit_code, kExitConfigInvalid,
                  "invalid configuration: " + runtime_config.error().describe());
+    return false;
+  }
+  const core::Result<EvidenceRuntimeConfig> evidence_config =
+      parse_evidence_runtime_config(*document);
+  if (!evidence_config) {
+    s.fail_start(error, exit_code, kExitConfigInvalid,
+                 "invalid evidence configuration: " + evidence_config.error().describe());
+    return false;
+  }
+  const core::Result<alert::AlertRuntimeConfig> alert_config =
+      alert::parse_alert_runtime_config(*document, s.options.env_lookup);
+  if (!alert_config) {
+    s.fail_start(error, exit_code, kExitConfigInvalid,
+                 "invalid alert configuration: " + alert_config.error().describe());
     return false;
   }
 
@@ -264,6 +298,8 @@ bool Runtime::start(std::string& error, int& exit_code) {
   }
   s.health_repo = std::make_unique<store::HealthRepo>(*s.db);
   s.event_repo = std::make_unique<store::EventRepo>(*s.db);
+  s.system_event_repo = std::make_unique<store::SystemEventRepo>(*s.db);
+  s.alert_repo = std::make_unique<store::AlertRepo>(*s.db);
 
   // 5. Redacted effective config snapshot (best effort).
   write_active_config(s.options.data_dir / "configs" / "active.json", *document, *s.logger);
@@ -346,6 +382,62 @@ bool Runtime::start(std::string& error, int& exit_code) {
   camera_options.graceful_stop_ms = 500;
   camera_options.inference_router = s.inference_router.get();
 
+  // 6a. Alert outbox dispatcher: Telegram/webhook channels with retries
+  // (Section 6.12).
+  {
+    alert::AlertDispatcherOptions alert_options;
+    alert_options.site_name = alert_config.value().site_name;
+    alert_options.site_timezone = alert_config.value().site_timezone;
+    alert_options.data_dir = s.options.data_dir;
+    alert_options.config = alert_config.value();
+    alert_options.alert_repo = s.alert_repo.get();
+    alert_options.event_repo = s.event_repo.get();
+    alert_options.system_event_repo = s.system_event_repo.get();
+    alert_options.metrics = &s.metrics;
+    alert_options.logger = s.logger.get();
+    s.alert_dispatcher = std::make_unique<alert::AlertDispatcher>(std::move(alert_options));
+    const core::Status alert_started = s.alert_dispatcher->start();
+    if (!alert_started) {
+      s.fail_start(error, exit_code, kExitStartupFailed,
+                   "cannot start alert dispatcher: " + alert_started.error().describe());
+      return false;
+    }
+  }
+
+  // 6b. Evidence service: ring buffers, snapshots, clip assembly, startup
+  // recovery, retention and disk watermarks (Section 6.11).
+  {
+    evidence::EvidenceServiceOptions evidence_options;
+    evidence_options.data_dir = s.options.data_dir;
+    evidence_options.site_timezone = evidence_config.value().site_timezone;
+    evidence_options.settings = evidence_config.value().settings;
+    evidence_options.event_repo = s.event_repo.get();
+    evidence_options.system_event_repo = s.system_event_repo.get();
+    evidence_options.metrics = &s.metrics;
+    evidence_options.logger = s.logger.get();
+    alert::AlertDispatcher* dispatcher = s.alert_dispatcher.get();
+    evidence_options.on_clip_ready = [dispatcher](const std::string& event_id,
+                                                   const std::string&) {
+      if (dispatcher != nullptr) {
+        dispatcher->on_clip_ready(event_id);
+      }
+    };
+    s.evidence_service =
+        std::make_unique<evidence::EvidenceService>(std::move(evidence_options));
+    for (const auto& camera : evidence_config.value().cameras) {
+      s.evidence_service->configure_camera(camera);
+    }
+    const core::Status evidence_started = s.evidence_service->start();
+    if (!evidence_started) {
+      s.fail_start(error, exit_code, kExitStartupFailed,
+                   "cannot start evidence service: " + evidence_started.error().describe());
+      return false;
+    }
+    camera_options.evidence_service = s.evidence_service.get();
+    camera_options.alert_dispatcher = s.alert_dispatcher.get();
+    camera_options.site_timezone = evidence_config.value().site_timezone;
+  }
+
   s.runners.clear();
   s.runners.reserve(runtime_config.value().cameras.size());
   for (std::size_t i = 0; i < runtime_config.value().cameras.size(); ++i) {
@@ -404,6 +496,7 @@ void Runtime::stop() {
     s.logger->flush();
   }
   s.health_repo.reset();
+  s.system_event_repo.reset();
   s.db.reset();
   s.logger.reset();
   s.running = false;

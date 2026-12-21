@@ -180,6 +180,8 @@ add_library(sentinel_store STATIC
   store/migrations.cpp
   store/health_repo.cpp
   store/event_repo.cpp
+  store/system_event_repo.cpp
+  store/alert_repo.cpp
 )
 add_library(sentinel::store ALIAS sentinel_store)
 target_link_libraries(sentinel_store
@@ -192,6 +194,65 @@ sentinel_apply_strict_warnings(sentinel_store)
 sentinel_apply_sanitizers(sentinel_store)
 
 # ---------------------------------------------------------------------------
+# sentinel_evidence: evidence pre-roll ring buffer, overlay/JPEG rendering,
+# atomic evidence file finalization, FFmpeg libav clip encoding and the
+# EvidenceService (Phase 4)
+# ---------------------------------------------------------------------------
+add_library(sentinel_evidence STATIC
+  evidence/atomic_file.cpp
+  evidence/overlay.cpp
+  evidence/ring_buffer.cpp
+  evidence/ffmpeg_clip_encoder.cpp
+  evidence/evidence_service.cpp
+)
+add_library(sentinel::evidence ALIAS sentinel_evidence)
+target_include_directories(sentinel_evidence PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sentinel_evidence
+  PUBLIC
+    sentinel::core
+    sentinel::track
+    sentinel::vision
+    sentinel::store
+    opencv_core
+    opencv_imgproc
+    opencv_imgcodecs
+    FFmpeg::avformat
+    FFmpeg::avcodec
+    FFmpeg::avutil
+    FFmpeg::swscale
+)
+sentinel_apply_strict_warnings(sentinel_evidence)
+sentinel_apply_sanitizers(sentinel_evidence)
+
+# ---------------------------------------------------------------------------
+# sentinel_alert: alert outbox dispatcher, Telegram/webhook channels, HMAC
+# payload signing and alert channel configuration (Phase 4)
+# ---------------------------------------------------------------------------
+add_library(sentinel_alert STATIC
+  alert/alert_types.cpp
+  alert/alert_config.cpp
+  alert/alert_payload.cpp
+  alert/alert_channel.cpp
+  alert/http_client.cpp
+  alert/alert_dispatcher.cpp
+)
+add_library(sentinel::alert ALIAS sentinel_alert)
+target_include_directories(sentinel_alert PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sentinel_alert
+  PUBLIC
+    sentinel::core
+    sentinel::geom
+    sentinel::store
+)
+if(WIN32)
+  target_link_libraries(sentinel_alert PRIVATE winhttp)
+else()
+  target_link_libraries(sentinel_alert PRIVATE CURL::libcurl)
+endif()
+sentinel_apply_strict_warnings(sentinel_alert)
+sentinel_apply_sanitizers(sentinel_alert)
+
+# ---------------------------------------------------------------------------
 # sentinel_app: CLI parsing + validate-config command (Phase 0) and the
 # stream health observability bridge (Phase 1)
 # ---------------------------------------------------------------------------
@@ -199,6 +260,7 @@ add_library(sentinel_app STATIC
   app/cli.cpp
   app/camera_pipeline.cpp
   app/camera_runner.cpp
+  app/evidence_config.cpp
   app/process_signals.cpp
   app/runtime.cpp
   app/runtime_config.cpp
@@ -210,11 +272,13 @@ add_library(sentinel::app ALIAS sentinel_app)
 target_link_libraries(sentinel_app
   PUBLIC
     sentinel::core
+    sentinel::evidence
     sentinel::media
     sentinel::store
     sentinel::track
     sentinel::vision
     sentinel::rules
+    sentinel::alert
 )
 sentinel_apply_strict_warnings(sentinel_app)
 sentinel_apply_sanitizers(sentinel_app)

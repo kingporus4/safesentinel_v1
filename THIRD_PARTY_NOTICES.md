@@ -39,9 +39,16 @@ system `libsodium` development package.
   `sentinel_media` for the decoded-frame `cv::Mat` model and the deterministic
   test source. The notices file carries the OpenCV copyright statement and
   Apache-2.0 license text.
-- FFmpeg is **not** linked into the main engine or into `safe-sentinel`. Only
-  the separate `sentinel-media-child` executable links the shared LGPL
-  libraries:
+- FFmpeg is linked dynamically into two executables:
+  - The separate `sentinel-media-child` executable links the shared LGPL
+    libraries for **decoding** untrusted camera bitstreams outside the main
+    engine address space (ADR-001).
+  - Since Phase 4, `safe-sentinel` (through `sentinel_evidence`) also links the
+    same dynamic LGPL libraries for **encoding and muxing evidence clips
+    only**: `ffmpeg_clip_encoder.cpp` uses libavcodec's `libopenh264` H.264
+    encoder (with native `mpeg4`/`mjpeg` fallbacks) and libavformat's `mp4`/
+    `avi` muxers. The main process still never decodes a video bitstream:
+    evidence frames are JPEGs decoded by OpenCV `imgcodecs`.
   - Windows: hash-pinned BtbN FFmpeg-Builds LGPL shared archive (SHA-256
     `3fb0f39d042aa5ad724ec7b32286dc25154c1b7843fa973cc46458648cdc022f`);
     both MinGW and MSVC import libraries come from the same archive. The
@@ -54,6 +61,11 @@ system `libsodium` development package.
     and the relinkable shared libraries. The `avdevice`/`avfilter` DLLs and
     the `ffmpeg`/`ffplay`/`ffprobe` CLI binaries from the Windows archive are
     not part of the runtime set and must not be shipped.
+  - The pinned FFmpeg build includes the OpenH264 encoder (`libopenh264`);
+    OpenH264 is BSD-2-Clause, but binary distribution terms and H.264 patent
+    licensing require legal review before GA. If it is not cleared, the
+    ADR-002 fallback order (`mpeg4` in MP4, `mjpeg` in AVI) becomes the
+    shipping default without interface changes.
 - See `docs/adr/ADR-001-media-isolation.md` for the process boundary and
   `docs/adr/ADR-002-clip-codec-licensing.md` for the codec licensing boundary.
 
@@ -88,12 +100,32 @@ The exported ONNX (SHA-256
 produced by `tools/export_models.py`. Model binaries are not committed; they
 are exported or fetched and verified against `models/manifest.json`.
 
+## Phase 4 evidence and alert components
+
+| Component | Version | License | Copyright / notice | License text |
+|---|---|---|---|---|
+| cpp-httplib (header-only; mock HTTP servers in tests, future embedded API) | 0.72.0 | MIT | Copyright (c) 2017 yhirose; SHA-256 `9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510` | `licenses/cpp-httplib_LICENSE.txt` |
+| libcurl (Linux only, system shared library: alert HTTP/HTTPS client) | distro package (`libcurl4-openssl-dev`) | curl (MIT-like) | Copyright (c) Daniel Stenberg and contributors; linked dynamically, not bundled | distro license (`/usr/share/doc/libcurl4/copyright`) |
+| WinHTTP (Windows only: alert HTTP/HTTPS client) | OS component | Microsoft Windows SDK / OS terms | Part of Windows 10+; no third-party code linked | - |
+
+- Alert delivery uses the platform HTTP stack (`src/alert/http_client.cpp`):
+  WinHTTP on Windows and libcurl on Linux, with system certificate
+  verification enabled for `https://` endpoints (Telegram Bot API, webhooks).
+  The TLS stack is therefore the operating system's/distro's, not a bundled
+  library. Linux packages must declare the `libcurl4` runtime dependency.
+- cpp-httplib is compiled header-only (`HTTPLIB_COMPILE=OFF`) with OpenSSL,
+  wolfSSL, MbedTLS, zlib, brotli and zstd support disabled; it is used by
+  `alert_http_integration_test` (and `app_runtime_test`) as local mock Telegram
+  Bot API / webhook servers. It is not shipped in `safe-sentinel` binaries.
+- No GPL/AGPL codecs are linked: the shipped FFmpeg build is LGPL-only and the
+  clip encoder chain is `libopenh264` (OpenH264, BSD-2-Clause) -> `mpeg4` ->
+  `mjpeg` (see `docs/adr/ADR-002-clip-codec-licensing.md`).
+
 ## Planned runtime components (later phases; not linked yet)
 
 | Component | License | Obligation / notes |
 |---|---|---|
-| OpenH264 | BSD-2-Clause (binary distribution terms and H.264 patent licensing require legal review) | Primary H.264 clip encoder candidate behind `ClipEncoder`; pending legal clearance. See `docs/adr/ADR-002-clip-codec-licensing.md`. Phase 4. |
-| cpp-httplib | MIT | Copyright notice in distribution. Phase 5. |
+| OpenH264 | BSD-2-Clause (binary distribution terms and H.264 patent licensing require legal review) | Primary H.264 clip encoder candidate behind `ClipEncoder`, provided in Phase 4 through the FFmpeg `libopenh264` wrapper; pending legal clearance. If not cleared, ship the native `mpeg4`/`mjpeg` fallbacks. See `docs/adr/ADR-002-clip-codec-licensing.md`. |
 
 Note: timezone rules come from the C++20 chrono tz database supplied by the
 platform runtime (MSVC / libstdc++ tzdata); no timezone library or tzdata
@@ -101,9 +133,10 @@ snapshot is bundled by the project. Document the OS tzdata update process
 before packaging.
 
 Note: OpenCV `core` and `imgproc` are used by the Phase 2 vision pipeline
-(`cv::Mat`, resize/color/morphology), while `imgcodecs` and FFmpeg's
-muxing/encoding side remain reserved for evidence and clip code (Phases 4).
-The FFmpeg libav headers are included by `sentinel-media-child` only.
+(`cv::Mat`, resize/color/morphology/masking); `imgcodecs` is used by the
+Phase 4 evidence service for JPEG encode/decode of ring frames, snapshots and
+clip frames. FFmpeg libav headers are included by `sentinel-media-child`
+(decode) and `src/evidence/ffmpeg_clip_encoder.cpp` (encode/mux only).
 
 ## Excluded components
 
@@ -121,7 +154,12 @@ The FFmpeg libav headers are included by `sentinel-media-child` only.
 3. Verify no GPL/AGPL binaries or model weights appear in installers.
 4. Confirm the shipped Windows FFmpeg DLL set is exactly the five libav/
    libswscale/libswresample DLLs and that the FFmpeg source offer points at
-   the pinned BtbN build revision.
+   the pinned BtbN build revision (the same DLLs serve the decode child and
+   the main-process clip encoder).
 5. Ship `onnxruntime.dll` together with the Microsoft Visual C++ runtime
    (`VCRUNTIME140*.dll`, `MSVCP140*.dll`) or an installer prerequisite /
    redistributable package; ship `libonnxruntime.so.1.32.0` on Linux.
+6. Include `licenses/cpp-httplib_LICENSE.txt`, the libcurl license on Linux
+   packages (`libcurl4` dependency), and the final OpenH264/H.264 legal
+   decision in the installer notice bundle; complete the ADR-002 five-player
+   playback matrix for the shipped clip codec.

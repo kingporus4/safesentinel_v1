@@ -37,4 +37,17 @@ bool is_valid_date(int year, int month, int day);
 // database (e.g. "Asia/Kolkata", "Europe/Berlin", "UTC").
 bool is_valid_iana_timezone(std::string_view name);
 
+// UTC offset in minutes east of UTC for an IANA timezone at a given instant
+// (accounts for daylight saving transitions). Error code invalid_argument for
+// unknown timezone names.
+Result<int> utc_offset_minutes_at(UtcMs utc_ms, std::string_view timezone);
+
+// ISO-8601 site-local timestamp with explicit offset, e.g.
+// "2026-12-21T02:44:03.212+05:30" (Asia/Kolkata).
+Result<std::string> format_local_ms(UtcMs utc_ms, std::string_view timezone);
+
+// Site-local calendar date path "YYYY/MM/DD" used for evidence storage
+// directories (Section 7.1).
+Result<std::string> local_date_path(UtcMs utc_ms, std::string_view timezone);
+
 }  // namespace sentinel::core

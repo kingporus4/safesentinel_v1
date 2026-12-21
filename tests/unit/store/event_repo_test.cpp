@@ -232,6 +232,191 @@ TEST(EventRepoTest, ListsByCameraWithLimitAndListsActiveEvents) {
   }
 }
 
+TEST(EventRepoTest, PersistsEvidenceAndNotificationColumns) {
+  TempDbPath db_path("events_evidence_columns");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+  EventRecord record = make_event("evt_ev", "cam1", "2026-12-20T21:14:03.212Z");
+  record.started_at_local = "2026-12-21T02:44:03.212+05:30";
+  record.snapshot_path = "snapshots/2026/12/21/evt_ev.jpg";
+  record.clip_path = "clips/2026/12/21/evt_ev.mp4";
+  record.clip_status = "ready";
+  record.notified = true;
+  record.acknowledged_at_utc = "2026-12-20T21:20:00.000Z";
+  record.acknowledged_by = "operator1";
+  ASSERT_TRUE(repo.insert(record).ok());
+
+  const auto fetched = repo.get("evt_ev");
+  ASSERT_TRUE(fetched.ok()) << fetched.error().describe();
+  ASSERT_TRUE(fetched.value().has_value());
+  const EventRecord& stored = fetched.value().value();
+  EXPECT_EQ(stored.started_at_local, "2026-12-21T02:44:03.212+05:30");
+  EXPECT_EQ(stored.snapshot_path, "snapshots/2026/12/21/evt_ev.jpg");
+  EXPECT_EQ(stored.clip_path, "clips/2026/12/21/evt_ev.mp4");
+  EXPECT_EQ(stored.clip_status, "ready");
+  EXPECT_TRUE(stored.notified);
+  EXPECT_EQ(stored.acknowledged_at_utc, "2026-12-20T21:20:00.000Z");
+  EXPECT_EQ(stored.acknowledged_by, "operator1");
+
+  // Defaults for a fresh event.
+  ASSERT_TRUE(repo.insert(make_event("evt_defaults", "cam1", "2026-12-20T21:14:04.000Z")).ok());
+  const auto defaults = repo.get("evt_defaults");
+  ASSERT_TRUE(defaults.ok() && defaults.value().has_value());
+  EXPECT_FALSE(defaults.value()->snapshot_path.has_value());
+  EXPECT_FALSE(defaults.value()->clip_path.has_value());
+  EXPECT_EQ(defaults.value()->clip_status, "pending");
+  EXPECT_FALSE(defaults.value()->notified);
+  EXPECT_FALSE(defaults.value()->started_at_local.has_value());
+  EXPECT_FALSE(defaults.value()->acknowledged_at_utc.has_value());
+}
+
+TEST(EventRepoTest, UpdatesEvidenceStateAndClearsPaths) {
+  TempDbPath db_path("events_evidence_updates");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+  ASSERT_TRUE(repo.insert(make_event("evt_u", "cam1", "2026-12-20T21:14:03.212Z")).ok());
+
+  ASSERT_TRUE(
+      repo.set_snapshot_path("evt_u", "snapshots/2026/12/21/evt_u.jpg", "2026-12-20T21:14:04.000Z")
+          .ok());
+  ASSERT_TRUE(repo
+                  .set_clip_result("evt_u", "ready", "clips/2026/12/21/evt_u.mp4",
+                                   "2026-12-20T21:14:20.000Z")
+                  .ok());
+  ASSERT_TRUE(repo.set_notified("evt_u", true, "2026-12-20T21:14:21.000Z").ok());
+  auto fetched = repo.get("evt_u");
+  ASSERT_TRUE(fetched.ok() && fetched.value().has_value());
+  EXPECT_EQ(fetched.value()->snapshot_path, "snapshots/2026/12/21/evt_u.jpg");
+  EXPECT_EQ(fetched.value()->clip_path, "clips/2026/12/21/evt_u.mp4");
+  EXPECT_EQ(fetched.value()->clip_status, "ready");
+  EXPECT_TRUE(fetched.value()->notified);
+  EXPECT_EQ(fetched.value()->updated_at_utc, "2026-12-20T21:14:21.000Z");
+
+  ASSERT_TRUE(repo
+                  .set_clip_result("evt_u", "skipped_disk_pressure", std::nullopt,
+                                   "2026-12-20T21:14:22.000Z")
+                  .ok());
+  fetched = repo.get("evt_u");
+  ASSERT_TRUE(fetched.ok() && fetched.value().has_value());
+  EXPECT_EQ(fetched.value()->clip_status, "skipped_disk_pressure");
+  EXPECT_FALSE(fetched.value()->clip_path.has_value());
+
+  ASSERT_TRUE(
+      repo.clear_evidence_paths("evt_u", true, true, "2026-12-20T21:15:00.000Z").ok());
+  fetched = repo.get("evt_u");
+  ASSERT_TRUE(fetched.ok() && fetched.value().has_value());
+  EXPECT_FALSE(fetched.value()->snapshot_path.has_value());
+  EXPECT_FALSE(fetched.value()->clip_path.has_value());
+  EXPECT_EQ(fetched.value()->updated_at_utc, "2026-12-20T21:15:00.000Z");
+
+  ASSERT_TRUE(repo.set_notified("evt_u", false, "2026-12-20T21:15:01.000Z").ok());
+  fetched = repo.get("evt_u");
+  ASSERT_TRUE(fetched.ok() && fetched.value().has_value());
+  EXPECT_FALSE(fetched.value()->notified);
+
+  const auto missing = repo.set_snapshot_path("missing", "snapshots/x.jpg", "t");
+  ASSERT_FALSE(missing.ok());
+  EXPECT_EQ(missing.error().code, ErrorCode::not_found);
+  const auto missing_clip = repo.set_clip_result("missing", "failed", std::nullopt, "t");
+  ASSERT_FALSE(missing_clip.ok());
+  EXPECT_EQ(missing_clip.error().code, ErrorCode::not_found);
+  const auto empty_status = repo.set_clip_result("evt_u", "", std::nullopt, "t");
+  ASSERT_FALSE(empty_status.ok());
+  EXPECT_EQ(empty_status.error().code, ErrorCode::invalid_argument);
+}
+
+TEST(EventRepoTest, StartupRecoveryClosesActiveEventsAndFailsInterruptedClips) {
+  TempDbPath db_path("events_recovery");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+  EventRecord first = make_event("evt_r1", "cam1", "2026-12-20T21:00:00.000Z");
+  first.updated_at_utc = "2026-12-20T21:00:05.000Z";
+  EventRecord second = make_event("evt_r2", "cam2", "2026-12-20T21:00:10.000Z");
+  second.updated_at_utc = "2026-12-20T21:00:15.000Z";
+  EventRecord already_closed = make_event("evt_r3", "cam2", "2026-12-20T20:59:00.000Z");
+  ASSERT_TRUE(repo.insert(first).ok());
+  ASSERT_TRUE(repo.insert(second).ok());
+  ASSERT_TRUE(repo.insert(already_closed).ok());
+  ASSERT_TRUE(repo.close("evt_r3", "2026-12-20T20:59:30.000Z").ok());
+  ASSERT_TRUE(
+      repo.set_clip_result("evt_r3", "ready", "clips/2026/12/20/evt_r3.mp4", "2026-12-20T20:59:40.000Z")
+          .ok());
+  ASSERT_TRUE(repo
+                  .set_clip_result("evt_r1", "ready", "clips/2026/12/20/evt_r1.mp4",
+                                   "2026-12-20T21:00:06.000Z")
+                  .ok());
+
+  const auto closed_active = repo.close_active_events("2026-12-20T22:00:00.000Z");
+  ASSERT_TRUE(closed_active.ok()) << closed_active.error().describe();
+  EXPECT_EQ(closed_active.value(), 2);
+
+  const auto first_after = repo.get("evt_r1");
+  ASSERT_TRUE(first_after.ok() && first_after.value().has_value());
+  EXPECT_EQ(first_after.value()->event_state, "closed");
+  ASSERT_TRUE(first_after.value()->closed_at_utc.has_value());
+  EXPECT_EQ(*first_after.value()->closed_at_utc, "2026-12-20T21:00:06.000Z");
+  EXPECT_EQ(first_after.value()->updated_at_utc, "2026-12-20T22:00:00.000Z");
+  const auto second_after = repo.get("evt_r2");
+  ASSERT_TRUE(second_after.ok() && second_after.value().has_value());
+  ASSERT_TRUE(second_after.value()->closed_at_utc.has_value());
+  EXPECT_EQ(*second_after.value()->closed_at_utc, "2026-12-20T21:00:15.000Z");
+  const auto closed_after = repo.get("evt_r3");
+  ASSERT_TRUE(closed_after.ok() && closed_after.value().has_value());
+  EXPECT_EQ(closed_after.value()->closed_at_utc, "2026-12-20T20:59:30.000Z");
+
+  // evt_r1 has a ready clip, evt_r2 is pending without a clip path.
+  const auto interrupted = repo.mark_interrupted_clips("2026-12-20T22:00:01.000Z");
+  ASSERT_TRUE(interrupted.ok()) << interrupted.error().describe();
+  EXPECT_EQ(interrupted.value(), 1);
+  const auto pending_after = repo.get("evt_r2");
+  ASSERT_TRUE(pending_after.ok() && pending_after.value().has_value());
+  EXPECT_EQ(pending_after.value()->clip_status, "failed");
+  EXPECT_EQ(pending_after.value()->updated_at_utc, "2026-12-20T22:00:01.000Z");
+  const auto ready_after = repo.get("evt_r1");
+  ASSERT_TRUE(ready_after.ok() && ready_after.value().has_value());
+  EXPECT_EQ(ready_after.value()->clip_status, "ready");
+}
+
+TEST(EventRepoTest, ListsClipsForPurgeAndEvidenceBeforeCutoff) {
+  TempDbPath db_path("events_purge_queries");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+  EventRecord low = make_event("evt_low", "cam1", "2026-12-10T10:00:00.000Z");
+  low.severity = "low";
+  EventRecord critical = make_event("evt_crit", "cam1", "2026-12-01T10:00:00.000Z");
+  critical.severity = "critical";
+  EventRecord high = make_event("evt_high", "cam1", "2026-12-05T10:00:00.000Z");
+  high.severity = "high";
+  EventRecord no_clip = make_event("evt_noclip", "cam1", "2026-12-02T10:00:00.000Z");
+  ASSERT_TRUE(repo.insert(low).ok());
+  ASSERT_TRUE(repo.insert(critical).ok());
+  ASSERT_TRUE(repo.insert(high).ok());
+  ASSERT_TRUE(repo.insert(no_clip).ok());
+  ASSERT_TRUE(repo.set_clip_result("evt_low", "ready", "clips/2026/12/10/evt_low.mp4", "t").ok());
+  ASSERT_TRUE(
+      repo.set_clip_result("evt_crit", "ready", "clips/2026/12/01/evt_crit.mp4", "t").ok());
+  ASSERT_TRUE(repo.set_clip_result("evt_high", "ready", "clips/2026/12/05/evt_high.mp4", "t").ok());
+  ASSERT_TRUE(repo.set_snapshot_path("evt_noclip", "snapshots/2026/12/02/evt_noclip.jpg", "t").ok());
+
+  const auto with_clips = repo.list_events_with_clip();
+  ASSERT_TRUE(with_clips.ok()) << with_clips.error().describe();
+  ASSERT_EQ(with_clips.value().size(), 3U);
+  EXPECT_EQ(with_clips.value()[0].id, "evt_low");
+  EXPECT_EQ(with_clips.value()[1].id, "evt_high");
+  EXPECT_EQ(with_clips.value()[2].id, "evt_crit");
+
+  const auto before = repo.list_with_evidence_before("2026-12-06T00:00:00.000Z");
+  ASSERT_TRUE(before.ok()) << before.error().describe();
+  ASSERT_EQ(before.value().size(), 3U);
+  EXPECT_EQ(before.value()[0].id, "evt_crit");
+  EXPECT_EQ(before.value()[1].id, "evt_noclip");
+  EXPECT_EQ(before.value()[2].id, "evt_high");
+
+  const auto empty_before = repo.list_with_evidence_before("2026-12-01T00:00:00.000Z");
+  ASSERT_TRUE(empty_before.ok());
+  EXPECT_TRUE(empty_before.value().empty());
+}
+
 TEST(EventRepoTest, RejectsClosedDatabase) {
   Database db;
   EventRepo repo(db);
@@ -243,4 +428,14 @@ TEST(EventRepoTest, RejectsClosedDatabase) {
   EXPECT_EQ(repo.get("evt_x").error().code, ErrorCode::db_error);
   EXPECT_EQ(repo.list_by_camera("cam1").error().code, ErrorCode::db_error);
   EXPECT_EQ(repo.list_active().error().code, ErrorCode::db_error);
+  EXPECT_EQ(repo.set_snapshot_path("evt_x", "snapshots/x.jpg", "t").error().code,
+            ErrorCode::db_error);
+  EXPECT_EQ(repo.set_clip_result("evt_x", "ready", std::nullopt, "t").error().code,
+            ErrorCode::db_error);
+  EXPECT_EQ(repo.clear_evidence_paths("evt_x", true, true, "t").error().code, ErrorCode::db_error);
+  EXPECT_EQ(repo.set_notified("evt_x", true, "t").error().code, ErrorCode::db_error);
+  EXPECT_EQ(repo.close_active_events("t").error().code, ErrorCode::db_error);
+  EXPECT_EQ(repo.mark_interrupted_clips("t").error().code, ErrorCode::db_error);
+  EXPECT_EQ(repo.list_events_with_clip().error().code, ErrorCode::db_error);
+  EXPECT_EQ(repo.list_with_evidence_before("t").error().code, ErrorCode::db_error);
 }
