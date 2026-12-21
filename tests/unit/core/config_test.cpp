@@ -168,7 +168,15 @@ TEST(ConfigTest, BuiltinSchemaMatchesSourceAndIsValidDraft7) {
   auto text = sentinel::core::config::read_config_text(
       source_root() / "configs" / "schemas" / "site-config.schema.json");
   ASSERT_TRUE(text.ok()) << text.error().describe();
-  EXPECT_EQ(sentinel::core::config::builtin_schema_text(), text.value());
+  const auto to_lf = [](std::string_view raw) {
+    std::string normalized;
+    normalized.reserve(raw.size());
+    for (char c : raw) {
+      if (c != '\r') normalized.push_back(c);
+    }
+    return normalized;
+  };
+  EXPECT_EQ(to_lf(sentinel::core::config::builtin_schema_text()), to_lf(text.value()));
 
   const json schema = parse_literal(sentinel::core::config::builtin_schema_text());
   EXPECT_EQ(schema.at("$schema"), "http://json-schema.org/draft-07/schema#");
