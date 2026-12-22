@@ -9,7 +9,7 @@ passively in read-only mode, and puts visual evidence behind every alert
 The locked design baseline is
 [`SYSTEM_ARCHITECTURE_AND_PLAN.md`](SYSTEM_ARCHITECTURE_AND_PLAN.md) (v1.2).
 
-## Status: Phase 6 - Statistical Baseline, Homography Validation, VLM Hook
+## Status: Phase 7 - Hardening, Observability, Packaging & Release Tooling
 
 Implemented and covered by tests:
 
@@ -321,9 +321,49 @@ Implemented and covered by tests:
     card/system health summary and real `/api/baseline/coverage` /
     `/api/baseline/reset` endpoints; health includes a `verification`
     component.
+- Hardening, observability, packaging and release tooling (Phase 7):
+  - Security red-team pass and fixes: strict double-submit CSRF (header +
+    matching HttpOnly `safe_sentinel_csrf` cookie + session-bound HMAC),
+    HttpOnly session/CSRF cookies, additional security headers
+    (`X-Permitted-Cross-Domain-Policies: none`, COOP/CORP same-origin),
+    snapshot download auditing, zip-slip rejection in restore/archive parsing
+    (`read_zip` rejects absolute/`..`/backslash entry names), and a dedicated
+    `api_red_team_test` suite (headers, forged sessions, no session fixation,
+    CSRF cookie requirement, SQL injection filters, traversal URLs, zip slip,
+    and a secret-leak scan across config/export/cameras/health/logs/events/
+    diagnostics).
+  - Observability completion: `system` component in `/api/system/health`
+    (process RSS/CPU via Windows psapi / Linux `/proc`, DB size, active log
+    size), admin `GET /api/system/events` (limit/level filters, redacted
+    details), **System notices** table on the admin System page, system events
+    included in the redacted diagnostics ZIP, and `SAFE_SENTINEL_LOG_LEVEL`
+    override (rotating file sink remains 10 MB × 10).
+  - Packaging: `scripts/package_linux.sh` builds portable `.tar.gz` and `.deb`
+    (hardened systemd unit, dedicated `safe-sentinel` user, `/opt` layout,
+    `/etc/safe-sentinel` config/env template, `/var/lib/safe-sentinel` data,
+    bundled `libonnxruntime.so*`, postinst/prerm/postrm preserve-or-purge
+    semantics); `scripts/package_windows.ps1` builds the x64 zip and
+    `packaging/windows/` provides `install-service.ps1`/`uninstall-service.ps1`
+    (LocalService service, data ACL, setup token, private firewall opt-in,
+    Start Menu shortcut, data-preserving uninstall) plus the WiX MSI template;
+    optional multi-stage `Dockerfile`/`docker-compose.yml` (non-root UID 10001,
+    `/data` + config volumes, healthcheck); `tools/check_licenses.py` verifies
+    license texts/notices and generates a CycloneDX 1.5 SBOM; CI uploads Linux
+    packages, Windows zip and SBOM artifacts.
+  - Performance/soak/chaos: `scripts/soak_chaos.py` health/RSS/CPU soak sampler
+    with JSON report, and `runtime_soak_chaos_test` (camera streaming + invalid/
+    valid hot-reload chaos + health polling smoke).
+  - Documentation set: install guide, operator quickstart, tuning guide,
+    backup/restore, privacy notice template, support runbook and API reference
+    (see `docs/`).
 
 Not yet implemented:
 
+- Release-infra/field G7 steps: clean-VM install-and-run validation on fresh
+  Windows 10/11 and Ubuntu 22.04/24.04 images, signed MSI build via
+  WiX/Authenticode certificate, a real 72-hour soak on reference T1 hardware
+  with pilot RTSP streams, and legal review of notices/LGPL/OpenH264 codec
+  choice. Packaging scripts, SBOM checks and the soak harness are ready.
 - Homography calibration wizard UI (click ground points + dimensions) and
   camera-world metric overlays remain backlog items; homography configuration
   and world-unit rules are implemented.
@@ -346,8 +386,6 @@ Not yet implemented:
   automated browser smoke test (Playwright-style; manual verification of the
   Guard and Admin console flows against simulated video is recommended).
   Local CI covers the same flows at API level plus static UI asset checks.
-- Phase 1 packaging smoke (Windows MSI / Linux `.deb` prototypes and service
-  install on clean VMs).
 
 ## Prerequisites
 
@@ -633,12 +671,16 @@ src/api/      embedded HTTP server, auth/RBAC, config lifecycle, REST/media rout
               Guard presenter, preview cache, diagnostics/backup ZIP
 web/          vanilla HTML5/CSS/JS admin console (index.html, admin.js,
               admin-config.js) and Guard Co-Pilot view (guard.html, guard.js)
-docs/benchmarks/  Phase 2 reference benchmark reports
-scripts/      local RTSP loop rig (MediaMTX v1.22.1 + FFmpeg publisher)
+packaging/    Linux postinst/prerm/postrm + hardened systemd unit + env template,
+              Windows install/uninstall service scripts + WiX MSI template,
+              Docker entrypoint
+scripts/      local RTSP loop rig, Linux/Windows packaging scripts, soak harness
+tools/check_licenses.py  license verification + CycloneDX SBOM generator
+Dockerfile / docker-compose.yml  optional container build/runtime
+docs/benchmarks/  Phase 2 reference benchmark reports and Phase 7 hardening notes
 tests/        unit tests, golden fixtures, integration tests (media pipeline,
-              mock Telegram/webhook HTTP delivery), test helper executables,
-              vision bench/tools
-tools/        model export, vision fixture generation, license checks
+              mock Telegram/webhook HTTP delivery, API red-team, runtime soak),
+              test helper executables, vision bench/tools
 ```
 
 ## Documentation and Compliance
@@ -650,7 +692,16 @@ tools/        model export, vision fixture generation, license checks
 - Phase 5 server, auth and web UI: `docs/phase5-server-auth-ui.md`
 - Phase 6 baseline, homography validation and VLM hook:
   `docs/phase6-baseline-and-verification.md`
+- Phase 7 hardening, observability and packaging:
+  `docs/phase7-hardening-and-packaging.md`
+- Installation/operations/API: `docs/install-guide.md`,
+  `docs/operator-quickstart.md`, `docs/tuning-guide.md`,
+  `docs/backup-restore.md`, `docs/support-runbook.md`, `docs/api-reference.md`,
+  `docs/privacy-notice-template.md`
+- Performance/soak notes: `docs/benchmarks/phase2-dev-hardware.md`,
+  `docs/benchmarks/phase7-hardening.md`
 - Third-party licenses and obligations: `THIRD_PARTY_NOTICES.md` and
-  `licenses/`
+  `licenses/` (checked by `tools/check_licenses.py`, CycloneDX SBOM generated in
+  CI)
 - Licensing policy: no GPL/AGPL components in the default build; the default
   model is D-FINE Nano (Apache-2.0).

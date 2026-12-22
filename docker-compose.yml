@@ -1,0 +1,26 @@
+services:
+  safe-sentinel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: safe-sentinel:local
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - safe-sentinel-data:/data
+      - safe-sentinel-config:/etc/safe-sentinel
+    environment:
+      SAFE_SENTINEL_MASTER_KEY: ${SAFE_SENTINEL_MASTER_KEY:-}
+      SAFE_SENTINEL_SETUP_TOKEN: ${SAFE_SENTINEL_SETUP_TOKEN:-}
+      SAFE_SENTINEL_CAM_YARD_04_URL: ${SAFE_SENTINEL_CAM_YARD_04_URL:-}
+      SAFE_SENTINEL_TELEGRAM_BOT_TOKEN: ${SAFE_SENTINEL_TELEGRAM_BOT_TOKEN:-}
+      SAFE_SENTINEL_TELEGRAM_CHAT_ID: ${SAFE_SENTINEL_TELEGRAM_CHAT_ID:-}
+      SAFE_SENTINEL_ERP_WEBHOOK_URL: ${SAFE_SENTINEL_ERP_WEBHOOK_URL:-}
+      SAFE_SENTINEL_ERP_WEBHOOK_SECRET: ${SAFE_SENTINEL_ERP_WEBHOOK_SECRET:-}
+      SAFE_SENTINEL_VLM_URL: ${SAFE_SENTINEL_VLM_URL:-}
+      SAFE_SENTINEL_VLM_API_KEY: ${SAFE_SENTINEL_VLM_API_KEY:-}
+      SAFE_SENTINEL_LOG_LEVEL: ${SAFE_SENTINEL_LOG_LEVEL:-info}
+volumes:
+  safe-sentinel-data:
+  safe-sentinel-config:

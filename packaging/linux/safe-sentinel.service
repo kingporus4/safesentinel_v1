@@ -1,0 +1,36 @@
+[Unit]
+Description=Safe Sentinel CCTV anomaly detection node
+Documentation=file:///opt/safe-sentinel/share/doc/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=safe-sentinel
+Group=safe-sentinel
+Environment=LD_LIBRARY_PATH=/opt/safe-sentinel/lib
+EnvironmentFile=-/etc/safe-sentinel/sentinel.env
+ExecStart=/opt/safe-sentinel/bin/safe-sentinel --config /etc/safe-sentinel/sentinel.json --data-dir /var/lib/safe-sentinel
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=35
+KillSignal=SIGTERM
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/safe-sentinel /etc/safe-sentinel
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=safe-sentinel
+
+[Install]
+WantedBy=multi-user.target

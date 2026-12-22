@@ -48,6 +48,32 @@ void append_u32(std::string& out, std::uint32_t value) {
   out.push_back(static_cast<char>((value >> 24U) & 0xFFU));
 }
 
+bool safe_entry_name(std::string_view name) {
+  if (name.empty() || name.front() == '/' || name.front() == '\\') {
+    return false;
+  }
+  if (name.size() >= 2U && name[1] == ':') {
+    return false;
+  }
+  if (name.find('\\') != std::string_view::npos) {
+    return false;
+  }
+  std::size_t start = 0;
+  while (start < name.size()) {
+    const std::size_t slash = name.find('/', start);
+    const std::size_t end = slash == std::string_view::npos ? name.size() : slash;
+    const std::string_view component = name.substr(start, end - start);
+    if (component.empty() || component == "." || component == "..") {
+      return false;
+    }
+    if (slash == std::string_view::npos) {
+      break;
+    }
+    start = slash + 1;
+  }
+  return true;
+}
+
 bool read_u16(std::string_view bytes, std::size_t offset, std::uint16_t& out) {
   if (offset + 2 > bytes.size()) {
     return false;
@@ -195,6 +221,10 @@ core::Result<std::vector<ZipEntry>> read_zip(std::string_view bytes) {
       return core::Error{core::ErrorCode::parse_error, "entry name out of range", "zip"};
     }
     const std::string name(bytes.substr(cursor + 46U, name_length));
+    if (!safe_entry_name(name)) {
+      return core::Error{core::ErrorCode::parse_error,
+                         "archive contains an unsafe entry name", "zip"};
+    }
     cursor += 46U + name_length + extra_length + comment_length;
 
     std::uint32_t local_signature = 0;

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+if [ "$1" = "purge" ]; then
+  rm -rf /var/lib/safe-sentinel /etc/safe-sentinel
+  if getent passwd safe-sentinel >/dev/null 2>&1; then
+    userdel safe-sentinel >/dev/null 2>&1 || true
+  fi
+  if getent group safe-sentinel >/dev/null 2>&1; then
+    groupdel safe-sentinel >/dev/null 2>&1 || true
+  fi
+fi
+if [ "$1" = "remove" ]; then
+  echo "Safe Sentinel configuration and data were preserved (/etc/safe-sentinel, /var/lib/safe-sentinel)."
+  echo "Run 'apt purge safe-sentinel' (or delete those directories) to remove all site data."
+fi
+exit 0

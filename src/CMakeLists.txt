@@ -13,6 +13,7 @@ add_library(sentinel_core STATIC
   core/env.cpp
   core/config.cpp
   core/secrets.cpp
+  core/system_stats.cpp
 )
 add_library(sentinel::core ALIAS sentinel_core)
 target_include_directories(sentinel_core
@@ -28,6 +29,9 @@ target_link_libraries(sentinel_core
     sodium
     nlohmann_json_schema_validator::validator
 )
+if(WIN32)
+  target_link_libraries(sentinel_core PRIVATE psapi)
+endif()
 sentinel_apply_strict_warnings(sentinel_core)
 sentinel_apply_sanitizers(sentinel_core)
 

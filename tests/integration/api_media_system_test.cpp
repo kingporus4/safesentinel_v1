@@ -427,7 +427,28 @@ TEST_F(ApiMediaSystemTest, SystemHealthLogsDiagnosticsBackupAndRestore) {
   EXPECT_GE(health_body.at("components").at("alerts").at("outbox_pending").get<int>(), 1);
   EXPECT_EQ(health_body.at("components").at("verification").at("mode"), "off");
   EXPECT_FALSE(health_body.at("components").at("verification").at("available").get<bool>());
+  EXPECT_TRUE(health_body.at("components").at("system").contains("rss_mb"));
+  EXPECT_GE(health_body.at("components").at("system").at("rss_mb").get<double>(), 0.0);
+  EXPECT_GE(health_body.at("components").at("system").at("cpu_percent").get<double>(), 0.0);
+  EXPECT_GT(health_body.at("components").at("system").at("db_size_bytes").get<std::uint64_t>(),
+            0U);
   EXPECT_TRUE(health_body.contains("metrics"));
+
+  // System notices are surfaced via the API and redacted diagnostics bundle.
+  const Reply notices = admin.get("/api/system/events?limit=10");
+  ASSERT_EQ(notices.status, 200) << notices.body;
+  const json notices_body = notices.json_body();
+  ASSERT_GE(notices_body.at("events").size(), 1U);
+  bool saw_seeded_notice = false;
+  for (const auto& event : notices_body.at("events")) {
+    if (event.value("code", "") == "disk_warn") {
+      saw_seeded_notice = true;
+      EXPECT_EQ(event.value("level", ""), "warn");
+      EXPECT_EQ(event.value("component", ""), "evidence");
+    }
+  }
+  EXPECT_TRUE(saw_seeded_notice);
+  EXPECT_EQ(admin.get("/api/system/events?level=bogus").status, 400);
 
   EXPECT_EQ(admin.get("/api/metrics").status, 200);
   EXPECT_TRUE(admin.get("/api/metrics").json_body().at("metrics").is_object());
@@ -471,7 +492,8 @@ TEST_F(ApiMediaSystemTest, SystemHealthLogsDiagnosticsBackupAndRestore) {
     by_name[entry.name] = entry.data;
   }
   for (const char* required : {"config.json", "version.json", "health.json", "metrics.json",
-                               "events.json", "models.json", "logs/sentinel.log"}) {
+                               "events.json", "system_events.json", "models.json",
+                               "logs/sentinel.log"}) {
     EXPECT_NE(by_name.find(required), by_name.end()) << required;
   }
   EXPECT_EQ(by_name.at("config.json").find("super-secret-value"), std::string::npos);

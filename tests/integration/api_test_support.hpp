@@ -33,6 +33,7 @@
 #include "store/event_repo.hpp"
 #include "store/migrations.hpp"
 #include "store/sqlite.hpp"
+#include "store/system_event_repo.hpp"
 
 namespace api_test {
 
@@ -351,6 +352,17 @@ inline void seed_database(const std::filesystem::path& data_dir) {
   failed_alert.updated_at_utc = utc(now);
   if (!alerts.enqueue(failed_alert)) {
     throw std::runtime_error("cannot seed alert");
+  }
+  sentinel::store::SystemEventRepo system_events(db);
+  sentinel::store::SystemEventRecord notice;
+  notice.ts_utc = utc(now - 5 * 60'000LL);
+  notice.level = "warn";
+  notice.component = "evidence";
+  notice.code = "disk_warn";
+  notice.message = "Evidence disk usage is above the warning level";
+  notice.detail_json = R"({"disk_usage_ratio":0.85})";
+  if (!system_events.insert(notice)) {
+    throw std::runtime_error("cannot seed system event");
   }
   (void)db.close();
 }

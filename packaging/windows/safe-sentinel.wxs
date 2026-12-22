@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WiX v3/v4 MSI source template for Safe Sentinel (Windows x64).
+
+  This template is intentionally not compiled in the default CI job because the
+  WiX toolset is not a build dependency. For a signed MSI release:
+    1. Stage the package contents with scripts/package_windows.ps1.
+    2. Harvest bin/, web/, licenses/, models/, configs/ into a WiX fragment
+       (heat dir <stage> -dr INSTALLFOLDER -var var.StageDir -out Files.wxs).
+    3. Build/burn with candle/light (WiX v3) or wix build (WiX v4), set the
+       UpgradeCode/GUIDs, and sign with signtool using the release certificate.
+  The PowerShell service installer (install-service.ps1) provides the same
+  install/service/ACL/uninstaller behavior for unsigned pilot packages.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Safe Sentinel"
+           Language="1033"
+           Version="$(var.ProductVersion)"
+           Manufacturer="Safe Sentinel"
+           UpgradeCode="6E5C2E72-5A9B-4D8A-9C2F-2B7E6F0A4C11">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="Safe Sentinel CCTV anomaly detection node" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Safe Sentinel is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" />
+    <Property Id="SAFE_SENTINEL_PORT" Value="8080" />
+    <Property Id="OPEN_FIREWALL" Value="0" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="SafeSentinel" />
+      </Directory>
+      <Directory Id="CommonAppDataFolder">
+        <Directory Id="DATAFOLDER" Name="SafeSentinel" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Safe Sentinel" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="ServiceComponent" Guid="6E5C2E72-5A9B-4D8A-9C2F-2B7E6F0A4C12" Win64="yes">
+        <File Id="SafeSentinelExe" Source="$(var.StageDir)\bin\safe-sentinel.exe" KeyPath="yes" />
+        <ServiceInstall Id="SafeSentinelService"
+                        Name="SafeSentinel"
+                        DisplayName="Safe Sentinel"
+                        Description="Safe Sentinel CCTV anomaly detection node"
+                        Start="auto"
+                        Type="ownProcess"
+                        Account="NT AUTHORITY\LocalService"
+                        ErrorControl="normal"
+                        Vital="yes"
+                        Arguments='--config "[DATAFOLDER]sentinel.json" --data-dir "[DATAFOLDER]" --bind 0.0.0.0 --port [SAFE_SENTINEL_PORT]' />
+        <ServiceControl Id="SafeSentinelServiceControl"
+                        Name="SafeSentinel"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcut" Guid="6E5C2E72-5A9B-4D8A-9C2F-2B7E6F0A4C13" Win64="yes">
+        <Shortcut Id="WebUiShortcut" Name="Safe Sentinel Web UI"
+                  Target="[%(wix).SystemFolder]cmd.exe" Arguments="/c start http://localhost:[SAFE_SENTINEL_PORT]/" />
+        <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\SafeSentinel" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="DATAFOLDER">
+      <Component Id="DataFolderComponent" Guid="6E5C2E72-5A9B-4D8A-9C2F-2B7E6F0A4C14" Win64="yes">
+        <CreateFolder />
+        <RemoveFolder Id="RemoveDataFolder" On="uninstall" Condition="REMOVEALLDATA=1" />
+        <RegistryValue Root="HKLM" Key="Software\SafeSentinel" Name="data_dir" Type="string" Value="[DATAFOLDER]" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- Use heat to harvest the staged tree into Feature components. -->
+    <Feature Id="ProductFeature" Title="Safe Sentinel" Level="1">
+      <ComponentRef Id="ServiceComponent" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DataFolderComponent" />
+      <ComponentGroupRef Id="StagedFiles" />
+    </Feature>
+  </Product>
+</Wix>

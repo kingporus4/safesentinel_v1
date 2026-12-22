@@ -34,6 +34,7 @@
 #include "core/metrics.hpp"
 #include "core/redact.hpp"
 #include "core/result.hpp"
+#include "core/system_stats.hpp"
 #include "core/time.hpp"
 #include "core/version.hpp"
 #include "evidence/evidence_service.hpp"
@@ -202,7 +203,7 @@ void append_cookie(httplib::Response& res, const ApiContext& ctx, std::string_vi
 void set_session_cookies(httplib::Response& res, const ApiContext& ctx, std::string_view token,
                          std::string_view csrf) {
   append_cookie(res, ctx, kSessionCookie, token, /*http_only=*/true);
-  append_cookie(res, ctx, kCsrfCookie, csrf, /*http_only=*/false);
+  append_cookie(res, ctx, kCsrfCookie, csrf, /*http_only=*/true);
 }
 
 void clear_session_cookies(httplib::Response& res, const ApiContext& ctx) {
@@ -210,8 +211,9 @@ void clear_session_cookies(httplib::Response& res, const ApiContext& ctx) {
   res.set_header("Set-Cookie",
                  std::string(kSessionCookie) + "=; Path=/; SameSite=Strict; HttpOnly" + secure +
                      "; Max-Age=0");
-  res.set_header("Set-Cookie", std::string(kCsrfCookie) + "=; Path=/; SameSite=Strict" + secure +
-                                  "; Max-Age=0");
+  res.set_header("Set-Cookie", std::string(kCsrfCookie) +
+                                   "=; Path=/; SameSite=Strict; HttpOnly" + secure +
+                                   "; Max-Age=0");
 }
 
 bool is_json_content_type(const std::string& content_type) {
@@ -275,8 +277,8 @@ std::optional<AuthContext> require_auth(const httplib::Request& req, httplib::Re
   if (check_csrf && state_changing) {
     const std::string header_token = req.get_header_value("X-CSRF-Token");
     const std::string csrf_cookie = cookie_value(req, kCsrfCookie);
-    if (header_token.empty() || !ctx.auth->validate_csrf(context, header_token) ||
-        (!csrf_cookie.empty() && csrf_cookie != header_token)) {
+    if (header_token.empty() || csrf_cookie.empty() || header_token != csrf_cookie ||
+        !ctx.auth->validate_csrf(context, header_token)) {
       set_error(res, 403, "csrf_failed", "missing or invalid CSRF token");
       return std::nullopt;
     }
@@ -518,6 +520,40 @@ bool database_ready(const ApiContext& ctx) {
   return stepped.ok() && has_row;
 }
 
+json system_events_json(ApiContext& ctx, std::size_t limit, const std::string& level_filter = {}) {
+  json events = json::array();
+  if (ctx.system_event_repo == nullptr || limit == 0) {
+    return events;
+  }
+  const auto rows = ctx.system_event_repo->list_recent(std::min<std::size_t>(limit * 2 + 50, 2000));
+  if (!rows) {
+    return events;
+  }
+  for (const store::SystemEventRecord& row : rows.value()) {
+    if (!level_filter.empty() && row.level != level_filter) {
+      continue;
+    }
+    json detail = nullptr;
+    if (row.detail_json.has_value() && !row.detail_json->empty()) {
+      try {
+        detail = core::redact::json_copy(json::parse(*row.detail_json));
+      } catch (const std::exception&) {
+        detail = core::redact::text(*row.detail_json);
+      }
+    }
+    events.push_back(json{{"ts_utc", row.ts_utc},
+                          {"level", row.level},
+                          {"component", row.component},
+                          {"code", row.code},
+                          {"message", core::redact::text(row.message)},
+                          {"detail", std::move(detail)}});
+    if (events.size() >= limit) {
+      break;
+    }
+  }
+  return events;
+}
+
 json system_health_json(ApiContext& ctx) {
   const bool db_ok = database_ready(ctx);
   const bool config_ok = ctx.config != nullptr && ctx.config->version() > 0;
@@ -592,6 +628,20 @@ json system_health_json(ApiContext& ctx) {
     verification["max_per_day"] = config.max_per_day;
   }
   components["verification"] = std::move(verification);
+
+  const core::ProcessStats process_stats = core::sample_process_stats();
+  std::error_code size_ec;
+  const auto file_size_or_zero = [&size_ec](const std::filesystem::path& path) {
+    size_ec.clear();
+    const auto size = std::filesystem::file_size(path, size_ec);
+    return size_ec ? 0ULL : static_cast<unsigned long long>(size);
+  };
+  components["system"] =
+      json{{"rss_mb", process_stats.rss_mb},
+           {"cpu_percent", process_stats.cpu_percent},
+           {"db_size_bytes", file_size_or_zero(ctx.data_dir / "sentinel.db")},
+           {"log_size_bytes",
+            file_size_or_zero(ctx.data_dir / "logs" / "sentinel.log")}};
   health["components"] = std::move(components);
   if (ctx.metrics != nullptr) {
     health["metrics"] = json::parse(ctx.metrics->snapshot_json().dump());
@@ -1683,7 +1733,9 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
 
   server.Get(R"(/api/events/([^/]+)/snapshot)",
              [&ctx](const httplib::Request& req, httplib::Response& res) {
-               if (!require_auth(req, res, ctx, Role::viewer, /*check_csrf=*/false)) {
+               const auto context =
+                   require_auth(req, res, ctx, Role::viewer, /*check_csrf=*/false);
+               if (!context) {
                  return;
                }
                const std::string event_id = req.matches[1].str();
@@ -1711,6 +1763,8 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
                  set_error(res, 404, "not_found", "snapshot file is missing");
                  return;
                }
+               audit_action(ctx, context->user.username, "event.snapshot_download",
+                            json{{"event_id", event_id}}, req);
                res.status = 200;
                res.set_header("Cache-Control", "private, max-age=60");
                res.set_header("Content-Disposition",
@@ -2070,6 +2124,25 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
                   {"time_utc", now_utc(ctx)}});
   });
 
+  server.Get("/api/system/events", [&ctx](const httplib::Request& req, httplib::Response& res) {
+    if (!require_auth(req, res, ctx, Role::admin, /*check_csrf=*/false)) {
+      return;
+    }
+    const auto limit = size_param(req, "limit", 100, 1, 500, res);
+    if (!limit) {
+      return;
+    }
+    const std::string level = query_param(req, "level");
+    if (!level.empty() && level != "debug" && level != "info" && level != "warn" &&
+        level != "error" && level != "critical") {
+      set_error(res, 400, "invalid_argument",
+                "level must be debug, info, warn, error or critical");
+      return;
+    }
+    const json events = system_events_json(ctx, *limit, level);
+    set_json(res, 200, json{{"events", events}, {"count", events.size()}});
+  });
+
   server.Get("/api/system/logs", [&ctx](const httplib::Request& req, httplib::Response& res) {
     if (!require_auth(req, res, ctx, Role::admin, /*check_csrf=*/false)) {
       return;
@@ -2191,6 +2264,8 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
                  }
                }
                entries.push_back(ZipEntry{"events.json", event_metadata.dump(2) + "\n"});
+               entries.push_back(ZipEntry{
+                   "system_events.json", system_events_json(ctx, 200).dump(2) + "\n"});
                json models_json;
                models_json["models"] = document.contains("models") ? document.at("models")
                                                                      : json::object();

@@ -1058,6 +1058,7 @@
       '<div class="card"><h2>Logs</h2><div class="inline-fields" style="margin-bottom:8px"><label>Level <select id="log-level" style="width:auto"><option value="">All</option><option value="debug">debug+</option><option value="info">info+</option><option value="warn">warn+</option><option value="error">error+</option></select></label>' +
       '<label>Lines <input id="log-limit" type="number" min="1" max="2000" value="100" style="width:90px"></label><button type="button" class="btn small" id="log-refresh">Refresh</button></div><div id="sys-logs" style="max-height:320px;overflow:auto"><span class="muted">Loading…</span></div></div>' +
       '</div>' +
+      '<div class="card"><div class="section-title"><h2>System notices</h2><button type="button" class="btn small" id="sys-events-refresh">Refresh</button></div><div id="sys-events" class="table-wrap"><span class="muted">Loading…</span></div></div>' +
       '<div class="card"><div class="section-title"><h2>Metrics</h2><button type="button" class="btn small" id="metrics-refresh">Load metrics</button></div><pre class="code" id="sys-metrics">Click “Load metrics”.</pre></div>';
 
     async function loadHealth() {
@@ -1074,6 +1075,7 @@
           '<dt>Cameras</dt><dd>' + esc(comp.cameras ? comp.cameras.online : 0) + ' online / ' + esc(comp.cameras ? comp.cameras.total : 0) + ' enabled</dd>' +
           '<dt>Evidence codecs</dt><dd>' + esc((comp.evidence && comp.evidence.codec_chain || []).join(' → ') || '—') + '</dd>' +
           '<dt>Disk usage</dt><dd>' + (comp.evidence && comp.evidence.disk_usage_ratio !== undefined ? Math.round(comp.evidence.disk_usage_ratio * 100) + '%' : '—') + '</dd>' +
+          '<dt>Process</dt><dd>' + (comp.system ? Number(comp.system.rss_mb || 0).toFixed(1) + ' MB RSS • ' + Number(comp.system.cpu_percent || 0).toFixed(1) + '% CPU' : '—') + '</dd>' +
           '<dt>Outbox pending</dt><dd>' + esc(comp.alerts ? comp.alerts.outbox_pending : '—') + '</dd>' +
           '</dl>';
       } catch (err) { box.innerHTML = '<div class="form-error">' + esc(err.message) + '</div>'; }
@@ -1106,6 +1108,27 @@
       } catch (err) { box.innerHTML = '<div class="form-error">' + esc(err.message) + '</div>'; }
     }
 
+    async function loadEvents() {
+      var box = $('sys-events');
+      try {
+        var data = await api('GET', '/api/system/events?limit=100');
+        var events = data.events || [];
+        if (events.length === 0) { box.innerHTML = '<span class="muted small">No system notices.</span>'; return; }
+        var html = '<table><thead><tr><th>Time</th><th>Level</th><th>Component</th><th>Code</th><th>Message</th></tr></thead><tbody>';
+        events.forEach(function (ev) {
+          var lvl = String(ev.level || 'info');
+          var cls = (lvl === 'error' || lvl === 'critical') ? 'bad' : (lvl === 'warn' ? 'warn' : '');
+          html += '<tr><td class="small nowrap">' + esc(fmtTime(ev.ts_utc)) + '</td>' +
+            '<td><span class="badge ' + cls + '">' + esc(lvl) + '</span></td>' +
+            '<td>' + esc(ev.component || '') + '</td>' +
+            '<td class="mono small">' + esc(ev.code || '') + '</td>' +
+            '<td class="small">' + esc(ev.message || '') + '</td></tr>';
+        });
+        html += '</tbody></table>';
+        box.innerHTML = html;
+      } catch (err) { box.innerHTML = '<div class="form-error">' + esc(err.message) + '</div>'; }
+    }
+
     async function loadLogs() {
       var box = $('sys-logs');
       var level = $('log-level').value;
@@ -1122,6 +1145,7 @@
 
     $('sys-health-refresh').addEventListener('click', loadHealth);
     $('cfg-hist-refresh').addEventListener('click', loadHistory);
+    $('sys-events-refresh').addEventListener('click', loadEvents);
     $('log-refresh').addEventListener('click', loadLogs);
     $('log-level').addEventListener('change', loadLogs);
     $('metrics-refresh').addEventListener('click', async function () {
@@ -1186,7 +1210,7 @@
       }
     });
 
-    await Promise.all([loadHealth(), loadHistory(), loadLogs()]);
+    await Promise.all([loadHealth(), loadHistory(), loadEvents(), loadLogs()]);
     if (can('admin')) { await ensureConfigLoaded(true); }
   }
 

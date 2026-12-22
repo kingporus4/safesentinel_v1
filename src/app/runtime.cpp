@@ -700,6 +700,12 @@ bool Runtime::start(std::string& error, int& exit_code) {
     logger_options.file_name = "sentinel.log";
     logger_options.console = s.options.console_logging;
     logger_options.default_level = core::LogLevel::info;
+    if (s.options.env_lookup) {
+      core::LogLevel level = core::LogLevel::info;
+      if (core::parse_log_level(s.options.env_lookup("SAFE_SENTINEL_LOG_LEVEL"), level)) {
+        logger_options.default_level = level;
+      }
+    }
     s.logger = std::make_unique<core::Logger>(logger_options);
   } catch (const std::exception& ex) {
     s.fail_start(error, exit_code, kExitStartupFailed,

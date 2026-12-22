@@ -59,6 +59,10 @@ sentinel_add_unit_test(core_secrets_test
   SOURCES unit/core/secrets_test.cpp
   LIBRARIES sentinel::core
 )
+sentinel_add_unit_test(core_system_stats_test
+  SOURCES unit/core/system_stats_test.cpp
+  LIBRARIES sentinel::core
+)
 sentinel_add_unit_test(store_sqlite_test
   SOURCES unit/store/sqlite_test.cpp
   LIBRARIES sentinel::store
@@ -299,6 +303,22 @@ target_compile_definitions(api_web_ui_test PRIVATE
   SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
 )
 add_dependencies(api_web_ui_test sentinel-media-child)
+sentinel_add_unit_test(api_red_team_test
+  SOURCES integration/api_red_team_test.cpp
+  LIBRARIES sentinel::app httplib::httplib
+)
+target_compile_definitions(api_red_team_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(api_red_team_test sentinel-media-child)
+sentinel_add_unit_test(runtime_soak_chaos_test
+  SOURCES integration/runtime_soak_chaos_test.cpp
+  LIBRARIES sentinel::app httplib::httplib
+)
+target_compile_definitions(runtime_soak_chaos_test PRIVATE
+  SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
+)
+add_dependencies(runtime_soak_chaos_test sentinel-media-child)
 
 sentinel_add_unit_test(track_kalman_test
   SOURCES unit/track/kalman_test.cpp

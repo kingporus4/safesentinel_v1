@@ -124,6 +124,9 @@ struct ApiServer::Impl {
       res.set_header("Referrer-Policy", "no-referrer");
       res.set_header("Content-Security-Policy", kContentSecurityPolicy);
       res.set_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+      res.set_header("X-Permitted-Cross-Domain-Policies", "none");
+      res.set_header("Cross-Origin-Opener-Policy", "same-origin");
+      res.set_header("Cross-Origin-Resource-Policy", "same-origin");
       const bool is_api = req.path == "/api" || req.path.rfind("/api/", 0) == 0;
       if (is_api && res.get_header_value("Cache-Control").empty()) {
         res.set_header("Cache-Control", "no-store");

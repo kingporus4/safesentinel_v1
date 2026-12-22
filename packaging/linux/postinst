@@ -1,0 +1,50 @@
+#!/bin/sh
+set -e
+
+if ! getent group safe-sentinel >/dev/null 2>&1; then
+  addgroup --system safe-sentinel >/dev/null 2>&1 || groupadd --system safe-sentinel
+fi
+if ! getent passwd safe-sentinel >/dev/null 2>&1; then
+  adduser --system --ingroup safe-sentinel --home /var/lib/safe-sentinel \
+    --no-create-home --shell /usr/sbin/nologin safe-sentinel >/dev/null 2>&1 || \
+  useradd --system --gid safe-sentinel --home-dir /var/lib/safe-sentinel \
+    --no-create-home --shell /usr/sbin/nologin safe-sentinel
+fi
+
+mkdir -p /var/lib/safe-sentinel /etc/safe-sentinel
+chown -R safe-sentinel:safe-sentinel /var/lib/safe-sentinel
+chown safe-sentinel:safe-sentinel /etc/safe-sentinel 2>/dev/null || true
+chmod 0750 /etc/safe-sentinel 2>/dev/null || true
+if [ ! -f /etc/safe-sentinel/sentinel.env ]; then
+  cp /etc/safe-sentinel/sentinel.env.example /etc/safe-sentinel/sentinel.env
+  chmod 0600 /etc/safe-sentinel/sentinel.env
+  chown root:safe-sentinel /etc/safe-sentinel/sentinel.env 2>/dev/null || true
+fi
+if [ -f /etc/safe-sentinel/sentinel.json ]; then
+  chown safe-sentinel:safe-sentinel /etc/safe-sentinel/sentinel.json 2>/dev/null || true
+  chmod 0640 /etc/safe-sentinel/sentinel.json 2>/dev/null || true
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+cat <<'MSG'
+Safe Sentinel installed.
+
+  1. Place the detector model at /opt/safe-sentinel/models/dfine_nano.onnx
+     (verify its SHA-256 against /opt/safe-sentinel/models/manifest.json).
+  2. Edit /etc/safe-sentinel/sentinel.json and /etc/safe-sentinel/sentinel.env
+     (camera stream URLs, alert channels, optional VLM verification).
+  3. Validate the configuration:
+       safe-sentinel --validate-config /etc/safe-sentinel/sentinel.json
+  4. Enable and start the service:
+       systemctl enable --now safe-sentinel
+  5. Open http://<host>:8080/ to complete first-run setup. The one-time setup
+     token is printed to the journal on first start:
+       journalctl -u safe-sentinel | grep "first-run setup token"
+     Alternatively set SAFE_SENTINEL_SETUP_TOKEN in /etc/safe-sentinel/sentinel.env
+     before starting the service.
+  6. Service logs: journalctl -u safe-sentinel -f
+     Data directory: /var/lib/safe-sentinel (preserved on remove; removed on purge).
+MSG

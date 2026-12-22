@@ -38,6 +38,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $report = $summary | ConvertFrom-Json
           if (-not $report.ok -or $report.frames_decoded -ne 12) { throw "unexpected simulate-video summary: $summary" }
+      - name: License checks and SBOM
+        run: python tools/check_licenses.py --sbom dist/sbom.cdx.json
+      - name: Package Windows x64 zip
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package_windows.ps1 -BuildDir build/windows-msvc-release -OutDir dist
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: |
+            dist/*.zip
+            dist/sbom.cdx.json
 
   linux-release:
     name: Linux x64 (Release)
@@ -60,6 +72,21 @@ jobs:
           ./build/linux-release/bin/safe-sentinel --version
           ./build/linux-release/bin/safe-sentinel --validate-config configs/sentinel.example.json
           ./build/linux-release/bin/safe-sentinel --simulate-video tests/fixtures/video/sample_160x90_10fps.mp4
+      - name: License checks and SBOM
+        run: python3 tools/check_licenses.py --sbom dist/sbom.cdx.json
+      - name: Package Linux tar.gz and .deb
+        run: |
+          bash scripts/package_linux.sh --build-dir build/linux-release --out-dir dist
+          dpkg-deb --info dist/*.deb | head -n 20
+          dpkg-deb --contents dist/*.deb | head -n 25
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+            dist/sbom.cdx.json
 
   linux-sanitizers:
     name: Linux x64 (${{ matrix.preset }})
@@ -85,3 +112,12 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Unit tests
         run: ctest --preset ${{ matrix.preset }}
+
+  docker-image:
+    name: Docker image (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t safe-sentinel:ci .

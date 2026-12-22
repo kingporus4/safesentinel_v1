@@ -1,0 +1,15 @@
+.git
+.github
+build
+dist
+out
+data
+.tools
+core disscussion.txt
+*.db
+*.db-wal
+*.db-shm
+secrets.enc
+secrets.key
+logs
+*.log
