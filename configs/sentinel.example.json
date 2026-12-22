@@ -56,8 +56,8 @@
     },
     "evidence": {
       "pre_seconds": 5,
-      "post_seconds": 10,
-      "max_clip_seconds": 30,
+      "post_seconds": 5,
+      "max_clip_seconds": 10,
       "jpeg_quality": 82,
       "max_width": 1280,
       "overlay": true,

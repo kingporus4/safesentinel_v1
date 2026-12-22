@@ -496,8 +496,8 @@
             var checked = (rule.notify || []).indexOf(ch) !== -1;
             return '<label class="inline"><input type="checkbox" data-rf-channel="' + esc(ch) + '"' + (checked ? ' checked' : '') + '> ' + esc(ch) + '</label>';
           }).join('')) + '</div></div>' +
-          '<label class="span-all">Target classes (comma separated; available: ' + esc(classes.join(', ')) + ')' +
-          '<input id="rf-classes" value="' + esc((rule.target_classes || []).join(', ')) + '"></label>' +
+          '<label class="span-all">Target classes (comma separated; use * for anything — available: ' + esc(classes.join(', ')) + ')' +
+          '<input id="rf-classes" value="' + esc((rule.target_classes || []).join(', ')) + '" placeholder="* or person, car"></label>' +
           '</div>' +
           '<div class="section-title"><h3>Detection parameters</h3></div>' +
           '<div class="form-grid">' + ruleParamsToInputs(params) + '</div>' +
@@ -508,6 +508,7 @@
           '<label>release_seconds <input id="rf-release" type="number" step="0.1" value="' + esc((rule.persistence && rule.persistence.release_seconds) || 1.5) + '"></label>' +
           '<label>cooldown seconds <input id="rf-cooldown" type="number" min="0" step="1" value="' + esc((rule.cooldown && rule.cooldown.seconds) || 60) + '"></label>' +
           '<label>cooldown scope <select id="rf-cooldown-scope">' + ['zone', 'subject', 'rule'].map(function (s) { return '<option value="' + s + '"' + (((rule.cooldown && rule.cooldown.scope) || 'zone') === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label>' +
+          '<label>fresh clip every (s, 0 = off) <input id="rf-max-event" type="number" min="0" step="1" value="' + esc(rule.max_event_seconds || 0) + '" placeholder="off"></label>' +
           '<label>min_score <input id="rf-min-score" type="number" min="0" max="1" step="0.01" value="' + esc(rule.min_score !== undefined ? rule.min_score : 0.6) + '"></label>' +
           '<label>max_alerts_per_hour <input id="rf-max-alerts" type="number" min="0" step="1" value="' + esc(rule.max_alerts_per_hour || '') + '" placeholder="unlimited"></label>' +
           '<label>escalate_after_seconds <input id="rf-escalate" type="number" min="0" step="1" value="' + esc(rule.escalate_after_seconds || '') + '" placeholder="off"></label>' +
@@ -529,18 +530,19 @@
           var channels = Object.keys(SS.state.draftDoc.alert_channels || {});
           editor.ruleDraft = {
             id: uniqueId(ids, 'rule'),
-            name: 'New rule',
+            name: 'New watch',
             type: 'zone_presence',
             enabled: true,
             severity: 'high',
             zones: [zones()[0].id],
-            target_classes: ['person'],
+            target_classes: ['*'],
             schedule: 'always',
-            params: { min_dwell_seconds: 3 },
-            persistence: { min_hits: 3, window_seconds: 2.0, release_seconds: 1.5 },
-            cooldown: { seconds: 60, scope: 'zone' },
+            params: { min_dwell_seconds: 0 },
+            persistence: { min_hits: 2, window_seconds: 2.0, release_seconds: 1.5 },
+            cooldown: { seconds: 10, scope: 'zone' },
             notify: channels.length > 0 ? [channels[0]] : [],
-            min_score: 0.6
+            min_score: 0.6,
+            max_event_seconds: 10
           };
           editor.ruleIndex = -1;
           renderPanel();
@@ -604,6 +606,8 @@
           if (maxAlerts !== '' && Number(maxAlerts) > 0) { updated.max_alerts_per_hour = Math.round(Number(maxAlerts)); }
           var escalate = $id('rf-escalate').value.trim();
           if (escalate !== '' && Number(escalate) > 0) { updated.escalate_after_seconds = Number(escalate); }
+          var maxEvent = $id('rf-max-event') ? $id('rf-max-event').value.trim() : '';
+          if (maxEvent !== '' && Number(maxEvent) > 0) { updated.max_event_seconds = Number(maxEvent); }
           pushUndo();
           var list2 = rules();
           if (editor.ruleIndex >= 0 && editor.ruleIndex < list2.length) {

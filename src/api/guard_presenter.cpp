@@ -175,10 +175,51 @@ struct RuleView {
   std::string rule_name;
   std::string rule_type;
   std::vector<std::string> target_classes;
+  bool wildcard_classes = false;
   std::string schedule = "always";
   json params = json::object();
   std::string zone_name;
 };
+
+std::vector<std::string> event_subject_classes(const store::EventRecord& event) {
+  std::vector<std::string> classes;
+  const auto add_unique = [&classes](const std::string& name) {
+    if (!name.empty() && std::find(classes.begin(), classes.end(), name) == classes.end()) {
+      classes.push_back(name);
+    }
+  };
+  if (event.subjects_json.has_value() && !event.subjects_json->empty()) {
+    try {
+      const json subjects = json::parse(*event.subjects_json);
+      if (subjects.is_array()) {
+        for (const auto& subject : subjects) {
+          if (!subject.is_object()) {
+            continue;
+          }
+          if (subject.contains("class_name") && subject.at("class_name").is_string()) {
+            add_unique(subject.at("class_name").get<std::string>());
+          } else if (subject.contains("class") && subject.at("class").is_string()) {
+            add_unique(subject.at("class").get<std::string>());
+          }
+        }
+      }
+    } catch (const std::exception&) {
+      // Ignore malformed subject metadata and fall back to the rule classes.
+    }
+  }
+  if (classes.empty() && event.metrics_json.has_value()) {
+    try {
+      const json metrics = json::parse(*event.metrics_json);
+      if (metrics.is_object() && metrics.contains("class_name") &&
+          metrics.at("class_name").is_string()) {
+        add_unique(metrics.at("class_name").get<std::string>());
+      }
+    } catch (const std::exception&) {
+      // Ignore malformed metrics.
+    }
+  }
+  return classes;
+}
 
 const json* find_camera(const json& document, std::string_view camera_id) {
   if (!document.contains("cameras") || !document.at("cameras").is_array()) {
@@ -219,8 +260,16 @@ RuleView build_rule_view(const json& document, const store::EventRecord& event) 
         if (rule.contains("target_classes") && rule.at("target_classes").is_array()) {
           for (const auto& item : rule.at("target_classes")) {
             if (item.is_string()) {
-              view.target_classes.push_back(item.get<std::string>());
+              const std::string value = item.get<std::string>();
+              if (value == "*") {
+                view.wildcard_classes = true;
+              } else {
+                view.target_classes.push_back(value);
+              }
             }
+          }
+          if (view.target_classes.empty()) {
+            view.wildcard_classes = true;
           }
         }
         view.schedule = rule.value("schedule", std::string("always"));
@@ -281,14 +330,21 @@ struct PlainText {
   std::string title;
   std::string why;
   std::string zone_name;
+  std::string detected;
 };
 
-PlainText plain_text_for(const RuleView& view, const std::string& time_text) {
+PlainText plain_text_for(const RuleView& view, const std::string& time_text,
+                         const std::vector<std::string>& subject_classes) {
   PlainText out;
   out.zone_name = view.zone_name.empty() ? "the camera area" : view.zone_name;
-  const std::string class_lower =
-      view.target_classes.empty() ? std::string("activity") : view.target_classes.front();
+  std::string class_lower = "activity";
+  if (!view.wildcard_classes && !view.target_classes.empty()) {
+    class_lower = view.target_classes.front();
+  } else if (!subject_classes.empty()) {
+    class_lower = subject_classes.front();
+  }
   const std::string class_cap = capitalize(class_lower);
+  out.detected = class_cap;
   const std::string& zone = out.zone_name;
   const std::string& type = view.rule_type;
   if (type == "zone_presence") {
@@ -349,7 +405,7 @@ PlainText plain_text_for(const RuleView& view, const std::string& time_text) {
     base = "The rule \"" + view.rule_name + "\" matched in " + zone;
   }
   if (!view.schedule.empty() && view.schedule != "always") {
-    base += " during the " + view.schedule + " schedule";
+    base += " during its scheduled hours";
   }
   base += ".";
   out.why = std::move(base);
@@ -387,10 +443,11 @@ json alert_card(const json& document, const store::EventRecord& event) {
   }
   const RuleView view = build_rule_view(document, event);
   const std::string time_text = format_plain_time(event.started_at_utc, timezone);
-  const PlainText text = plain_text_for(view, time_text);
+  const PlainText text = plain_text_for(view, time_text, event_subject_classes(event));
   json card;
   card["event_id"] = event.id;
   card["title"] = text.title;
+  card["detected"] = text.detected;
   card["subtitle"] = camera_name;
   card["why"] = text.why;
   card["severity"] = event.severity;
@@ -465,6 +522,7 @@ nlohmann::json build_guard_overview(const nlohmann::json& document, store::Event
     }
   }
   json notices = json::array();
+  json camera_list = json::array();
   int total_cameras = 0;
   int online_cameras = 0;
   const bool show_offline = guard_ui.value("show_offline_notices", true);
@@ -478,6 +536,19 @@ nlohmann::json build_guard_overview(const nlohmann::json& document, store::Event
       const std::string camera_name = camera.value("name", camera_id);
       const auto it = health_rows.find(camera_id);
       const std::string state = it != health_rows.end() ? it->second.state : "unknown";
+      json zones = json::array();
+      if (camera.contains("zones") && camera.at("zones").is_array()) {
+        for (const auto& zone : camera.at("zones")) {
+          if (zone.is_object()) {
+            zones.push_back(json{{"id", zone.value("id", std::string{})},
+                                 {"name", zone.value("name", zone.value("id", std::string{}))}});
+          }
+        }
+      }
+      camera_list.push_back(json{{"id", camera_id},
+                                 {"name", camera_name},
+                                 {"state", state},
+                                 {"zones", std::move(zones)}});
       if (state == "streaming") {
         ++online_cameras;
       } else if (show_offline &&
@@ -491,6 +562,7 @@ nlohmann::json build_guard_overview(const nlohmann::json& document, store::Event
   result["cameras"] = json{{"total", total_cameras},
                            {"online", online_cameras},
                            {"offline", total_cameras - online_cameras}};
+  result["camera_list"] = std::move(camera_list);
 
   double disk_warn = 0.80;
   if (document.contains("runtime") && document.at("runtime").is_object()) {
@@ -519,7 +591,39 @@ nlohmann::json build_guard_overview(const nlohmann::json& document, store::Event
   result["all_clear"] = all_clear;
   result["unresolved_count"] = alerts.size();
   result["alerts"] = std::move(alerts);
+
+  store::EventQuery recent_query;
+  recent_query.from_utc = core::format_utc_ms(now_utc_ms - kLookbackMs);
+  recent_query.limit = 10;
+  json recent_events = json::array();
+  if (const auto listed = events.list_filtered(recent_query); listed) {
+    for (const auto& event : listed.value()) {
+      recent_events.push_back(alert_card(document, event));
+    }
+  }
+  result["recent_events"] = std::move(recent_events);
   return result;
+}
+
+nlohmann::json build_alert_card(const nlohmann::json& document, const store::EventRecord& event) {
+  return alert_card(document, event);
+}
+
+nlohmann::json build_notifications(const nlohmann::json& document, store::EventRepo& events,
+                                   std::int64_t now_utc_ms) {
+  store::EventQuery query;
+  query.operator_status = "unreviewed";
+  query.from_utc = core::format_utc_ms(now_utc_ms - kLookbackMs);
+  query.limit = 20;
+  json alerts = json::array();
+  if (const auto listed = events.list_filtered(query); listed) {
+    for (const auto& event : listed.value()) {
+      alerts.push_back(alert_card(document, event));
+    }
+  }
+  return json{{"alerts", alerts},
+              {"count", alerts.size()},
+              {"server_time_utc", core::format_utc_ms(now_utc_ms)}};
 }
 
 nlohmann::json build_guard_shift_summary(const nlohmann::json& document, store::EventRepo& events,

@@ -139,6 +139,10 @@ target_compile_definitions(app_camera_runner_test PRIVATE
   SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
 )
 add_dependencies(app_camera_runner_test sentinel-media-child)
+sentinel_add_unit_test(app_camera_runner_subjects_test
+  SOURCES unit/app/camera_runner_subjects_test.cpp
+  LIBRARIES sentinel::app
+)
 sentinel_add_unit_test(app_runtime_test
   SOURCES unit/app/runtime_test.cpp
   LIBRARIES sentinel::app httplib::httplib
@@ -359,6 +363,10 @@ sentinel_add_unit_test(rules_rule_baseline_test
 )
 sentinel_add_unit_test(rules_metric_world_test
   SOURCES unit/rules/metric_world_test.cpp
+  LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(rules_rule_event_rotation_test
+  SOURCES unit/rules/rule_event_rotation_test.cpp
   LIBRARIES sentinel::rules
 )
 sentinel_add_unit_test(verify_config_test

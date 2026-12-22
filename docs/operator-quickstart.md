@@ -6,8 +6,15 @@ something unusual ("wrong time, wrong place, wrong moment").
 
 ## Sign in
 
-- Admins open the admin console at `/`; operators are taken directly to the
-  Guard Co-Pilot at `/guard`; viewers get read-only admin views.
+- Admins open the admin console at `/`; after first-run setup admins go through
+  the **Guided Setup** wizard (connect stream -> draw area -> what to watch ->
+  when -> clip & start). Operators are taken directly to the Guard Co-Pilot at
+  `/guard`; viewers get read-only admin views.
+- **Live Overview** (`/live`, all signed-in roles) is the simple client/watchman
+  screen: live camera tiles, calm status, active alerts and recent activity,
+  with plain alert details and one-tap Checked / Authorized. New alerts also
+  appear as non-blocking micro popups (snapshot then 10-second clip) on Admin
+  and Live pages while camera views keep running.
 - First run requires the one-time setup token (console/journal output or
   `SAFE_SENTINEL_SETUP_TOKEN`).
 

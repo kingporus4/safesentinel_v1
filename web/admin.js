@@ -9,10 +9,12 @@
 
   var PAGES = [
     { id: 'dashboard', title: 'Dashboard', min: 'viewer', group: 'Monitor', render: renderDashboard },
+    { id: 'live', title: 'Live Overview', min: 'viewer', group: 'Monitor', action: function () { window.location.href = '/live'; } },
     { id: 'cameras', title: 'Cameras', min: 'viewer', group: 'Monitor', render: renderCamerasMonitor },
     { id: 'preview', title: 'Live Preview', min: 'viewer', group: 'Monitor', render: renderPreview },
     { id: 'events', title: 'Events', min: 'viewer', group: 'Monitor', render: renderEvents },
     { id: 'baseline', title: 'Baseline', min: 'viewer', group: 'Monitor', render: renderBaseline },
+    { id: 'setup', title: 'Guided Setup', min: 'admin', group: 'Configuration', render: function (el) { return window.SSWizard ? window.SSWizard.render(el) : null; } },
     { id: 'zones', title: 'Zones, Masks & Rules', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderZonesPage(el); } },
     { id: 'config-cameras', title: 'Cameras & Streams', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderConfigCameras(el); } },
     { id: 'schedules', title: 'Schedules', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderSchedulesPage(el); } },
@@ -174,6 +176,7 @@
       await api('POST', '/api/setup', body, { noCsrf: true });
       const login = await api('POST', '/api/auth/login', { username: username, password: password }, { noCsrf: true });
       if (login.user.role === 'operator') { window.location.href = '/guard'; return; }
+      if (login.user.role === 'admin') { window.location.hash = '#setup'; }
       await enterApp(await api('GET', '/api/auth/me'));
     } catch (err) {
       showFormError('setup-error', err.message || 'Setup failed');

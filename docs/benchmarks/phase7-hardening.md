@@ -10,10 +10,10 @@
 
 ## Test suite
 
-- Full `ctest` run (serial-safe `-j2`): 555 tests, 2 opt-in RTSP rig tests
-  skipped, ~40–90 s total on the host above depending on filesystem cache.
-  Includes new Phase 6 baseline simulation and Phase 7 security/observability/
-  soak-smoke suites.
+- Full `ctest` run (serial-safe): 568 tests, 2 opt-in RTSP rig tests
+  skipped, ~60 s total on the host above depending on filesystem cache.
+  Includes Phase 6 baseline simulation, Phase 7 security/observability/soak
+  smoke, dispatch/event-rotation/wildcard-class and live notifications suites.
 - `runtime_soak_chaos_test` (camera streaming via isolated media child + tiny
   contract model, repeated invalid/valid hot reloads + health polling): ~1.8 s,
   passes deterministically on the local host.

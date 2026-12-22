@@ -90,6 +90,19 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
   const auto guard_js_pos = guard.body.find("src=\"/guard.js\"");
   EXPECT_LT(bridge_pos, guard_js_pos);
 
+  // Client-friendly live overview + guided wizard assets are self-hosted.
+  const Reply live = anonymous.get("/live", /*use_auth=*/false);
+  ASSERT_EQ(live.status, 200) << live.body;
+  EXPECT_NE(live.header("Content-Type").find("text/html"), std::string::npos);
+  EXPECT_NE(live.body.find("src=\"/alert-center.js\""), std::string::npos);
+  EXPECT_NE(live.body.find("src=\"/live.js\""), std::string::npos);
+  EXPECT_NE(live.body.find("href=\"/live.css\""), std::string::npos);
+  EXPECT_EQ(live.body.find("http://"), std::string::npos);
+  EXPECT_NE(index.body.find("src=\"/wizard.js\""), std::string::npos);
+  EXPECT_NE(index.body.find("src=\"/alert-center.js\""), std::string::npos);
+  EXPECT_NE(index.body.find("href=\"/alert-center.css\""), std::string::npos);
+  EXPECT_NE(index.body.find("href=\"/wizard.css\""), std::string::npos);
+
   const Reply bridge = anonymous.get("/desktop-bridge.js", /*use_auth=*/false);
   ASSERT_EQ(bridge.status, 200) << bridge.body;
   EXPECT_NE(bridge.header("Content-Type").find("javascript"), std::string::npos)
@@ -104,7 +117,8 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
   EXPECT_NE(guard_js.body.find("SafeSentinelDesktop"), std::string::npos);
   EXPECT_NE(guard_js.body.find("notifyDesktop"), std::string::npos);
 
-  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js", "/desktop-bridge.js"}) {
+  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js", "/desktop-bridge.js",
+                           "/alert-center.js", "/wizard.js", "/live.js"}) {
     const Reply script = anonymous.get(path, /*use_auth=*/false);
     ASSERT_EQ(script.status, 200) << path;
     EXPECT_NE(script.header("Content-Type").find("javascript"), std::string::npos)
@@ -126,7 +140,8 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
 
 TEST_F(ApiWebUiTest, ScriptsAvoidInlineHandlersAndDangerousPatterns) {
   HttpSession anonymous("127.0.0.1", port_);
-  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js", "/desktop-bridge.js"}) {
+  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js", "/desktop-bridge.js",
+                           "/alert-center.js", "/wizard.js", "/live.js"}) {
     const Reply script = anonymous.get(path, /*use_auth=*/false);
     ASSERT_EQ(script.status, 200) << path;
     // CSP script-src 'self' forbids inline handlers; keep scripts clean.

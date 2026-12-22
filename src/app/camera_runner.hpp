@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include "alert/alert_dispatcher.hpp"
 #include "app/inference_router.hpp"
@@ -35,7 +36,20 @@ namespace sentinel::verify {
 class VerificationService;
 }
 
+namespace sentinel::rules {
+struct RuleEvent;
+}
+
+namespace sentinel::track {
+struct Track;
+}
+
 namespace sentinel::app {
+
+// Serializes the subjects (track id, class, confidence, anchor, speed, zone
+// dwell) for a confirmed/updated rule event as the events.subjects_json array.
+std::string format_event_subjects_json(const std::vector<track::Track>& tracks,
+                                       const rules::RuleEvent& event);
 
 struct CameraRunnerOptions {
   // Resolves a stream.url_env name; returns an empty string when unset.

@@ -770,6 +770,15 @@ TEST(ConfigTest, SchemaValidatesRuleParamsPerType) {
       R"({"metric": "any", "min_absolute_delta": {"count": 1, "dwell": 15, "speed": 0.01}})"));
 }
 
+TEST(ConfigTest, RuleAcceptsWildcardClassesAndMaxEventSeconds) {
+  json document = valid_config();
+  document["cameras"][0]["rules"][0]["target_classes"] = json::array({"*"});
+  document["cameras"][0]["rules"][0]["max_event_seconds"] = 10;
+  expect_valid(document);
+  document["cameras"][0]["rules"][0]["max_event_seconds"] = -1;
+  expect_schema_rejects(document, "/cameras/0/rules/0/max_event_seconds");
+}
+
 TEST(ConfigTest, SchemaAcceptsReservedRuleTypes) {
   for (const char* type : {"abandoned_object", "absence", "tailgating"}) {
     json document = valid_config();
@@ -779,8 +788,7 @@ TEST(ConfigTest, SchemaAcceptsReservedRuleTypes) {
   }
 }
 
-TEST(ConfigTest, SchemaValidatesOptionalVerificationSection) {
-  {
+TEST(ConfigTest, SchemaValidatesOptionalVerificationSection) {  {
     json document = valid_config();
     document["verification"] = parse_literal(
         R"({"mode":"async","endpoint_url_env":"VLM_URL","max_per_day":10})");

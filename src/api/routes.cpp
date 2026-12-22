@@ -780,6 +780,9 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
   server.Get("/guard", [serve_html](const httplib::Request&, httplib::Response& res) {
     serve_html("guard.html", res);
   });
+  server.Get("/live", [serve_html](const httplib::Request&, httplib::Response& res) {
+    serve_html("live.html", res);
+  });
 
   // -------------------------------------------------------------------------
   // Health and first-run setup
@@ -1836,6 +1839,37 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
     set_json(res, 200,
              build_guard_overview(document, *ctx.event_repo, *ctx.health_repo, now_ms(ctx),
                                   disk_ratio));
+  });
+
+  server.Get("/api/live/overview", [&ctx](const httplib::Request& req, httplib::Response& res) {
+    if (!require_auth(req, res, ctx, Role::viewer, /*check_csrf=*/false)) {
+      return;
+    }
+    if (ctx.event_repo == nullptr || ctx.health_repo == nullptr || ctx.config == nullptr) {
+      set_error(res, 503, "service_unavailable", "live overview is not available");
+      return;
+    }
+    const json document = ctx.config->effective_document();
+    std::optional<double> disk_ratio;
+    if (ctx.evidence_service != nullptr) {
+      disk_ratio = ctx.evidence_service->disk_usage();
+    }
+    set_json(res, 200,
+             build_guard_overview(document, *ctx.event_repo, *ctx.health_repo, now_ms(ctx),
+                                  disk_ratio));
+  });
+
+  server.Get("/api/notifications", [&ctx](const httplib::Request& req, httplib::Response& res) {
+    if (!require_auth(req, res, ctx, Role::viewer, /*check_csrf=*/false)) {
+      return;
+    }
+    if (ctx.event_repo == nullptr || ctx.config == nullptr) {
+      set_error(res, 503, "service_unavailable", "notifications are not available");
+      return;
+    }
+    set_json(res, 200,
+             build_notifications(ctx.config->effective_document(), *ctx.event_repo,
+                                 now_ms(ctx)));
   });
 
   server.Get("/api/guard/shift-summary",

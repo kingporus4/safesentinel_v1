@@ -191,9 +191,17 @@ add `extra_hosts: ["host.docker.internal:host-gateway"]`).
 1. Open `http://<host>:8080/` (or the desktop app) and enter the one-time setup
    token (the desktop app shows it in a dialog and fills it in automatically),
    create the admin account (password >= 10 chars) and set site name/timezone.
-2. Cameras: test the RTSP sub-stream URL, capture a snapshot, draw zones/privacy
-   masks, add rules from templates.
+   Admins are then taken into the **Guided Setup** wizard: connect a camera
+   stream (test + snapshot), draw the work area (Wrong Place), choose what to
+   watch (Wrong Moment — “Anything that moves” by default), choose when (Wrong
+   Time — 24/7, night, outside work hours, custom), review a 10-second clip +
+   on-screen popup and click **Start watching**.
+2. The client-friendly **Live Overview** opens at `/live` (all signed-in roles)
+   with live camera tiles, plain active/recent alerts and clip detail; new
+   alerts also appear as non-blocking micro popups (snapshot then clip) on Admin
+   and Live pages while live views keep running. `/guard` remains the dedicated
+   operator All Clear Co-Pilot. Advanced cameras, zones/privacy masks and rules
+   stay available under Configuration for admins.
 3. Alert channels: configure Telegram/webhook via environment/secret store and
-   use the channel test button.
-4. Validate and apply the configuration; run log-only for the 7-day baseline
-   warm-up, then enable notifications.
+   use the channel test button; they can be selected in the wizard or later.
+4. Run log-only for the 7-day baseline warm-up, then enable notifications.

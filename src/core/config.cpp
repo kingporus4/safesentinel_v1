@@ -639,6 +639,9 @@ class SemanticValidator {
       const std::string classes_path = append_path(rule_path, "target_classes");
       for (std::size_t k = 0; k < target_classes.size(); ++k) {
         const std::string class_name = target_classes.at(k).get<std::string>();
+        if (class_name == "*") {
+          continue;  // class-agnostic wildcard: any model class
+        }
         if (context.model_classes->find(class_name) == context.model_classes->end()) {
           report_.add_warning(append_index(classes_path, k), "unknown_class",
                               "class '" + class_name + "' is not defined in model '" +

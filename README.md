@@ -752,7 +752,8 @@ tests/        unit tests, golden fixtures, integration tests (media pipeline,
 - Phase 7 hardening, observability and packaging:
   `docs/phase7-hardening-and-packaging.md`
 - Installation/operations/API: `docs/install-guide.md`,
-  `docs/operator-quickstart.md`, `docs/desktop-app.md`, `docs/tuning-guide.md`,
+  `docs/operator-quickstart.md`, `docs/guided-setup-and-live-overview.md`,
+  `docs/desktop-app.md`, `docs/tuning-guide.md`,
   `docs/backup-restore.md`, `docs/support-runbook.md`, `docs/api-reference.md`,
   `docs/privacy-notice-template.md`
 - Performance/soak notes: `docs/benchmarks/phase2-dev-hardware.md`,

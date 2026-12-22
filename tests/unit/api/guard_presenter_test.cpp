@@ -196,8 +196,9 @@ TEST_F(GuardPresenterTest, BuildsPlainLanguageCardsForEveryRuleType) {
     const json card = find_card("e_presence");
     EXPECT_EQ(card.at("title"), "Person near Loading Bay 2 (10:30 AM)");
     EXPECT_EQ(card.at("why"),
-              "Person stayed in Loading Bay 2 for more than 3 seconds during the night_22_0530 "
-              "schedule.");
+              "Person stayed in Loading Bay 2 for more than 3 seconds during its scheduled "
+              "hours.");
+    EXPECT_EQ(card.at("detected"), "Person");
     EXPECT_EQ(card.at("subtitle"), "Gate Camera");
   }
   {
@@ -331,4 +332,43 @@ TEST_F(GuardPresenterTest, ShiftWindowsAndSummaryHandleOvernightShifts) {
   EXPECT_TRUE(fallback.at("shift").is_null());
   // All five events are within the fallback 12-hour window ending at 12:00 UTC.
   EXPECT_EQ(fallback.at("counts").at("total"), 5);
+}
+
+TEST_F(GuardPresenterTest, WildcardRulesUseDetectedClassAndNotificationsList) {
+  json document = make_document();
+  document["cameras"][0]["rules"].push_back(
+      make_rule("r_any", "zone_presence", "Watch area", json::array({"*"}),
+                json{{"min_dwell_seconds", 0}}));
+  const std::int64_t started = kNowMs - 90 * 60'000LL;  // 10:30 AM UTC
+  sentinel::store::EventRecord event;
+  event.id = "e_any";
+  event.camera_id = "cam_1";
+  event.zone_id = "bay";
+  event.rule_id = "r_any";
+  event.rule_name = "Watch area";
+  event.rule_type = "zone_presence";
+  event.severity = "high";
+  event.event_state = "closed";
+  event.started_at_utc = format_utc_ms(started);
+  event.closed_at_utc = format_utc_ms(started + 10'000);
+  event.created_at_utc = event.started_at_utc;
+  event.updated_at_utc = event.started_at_utc;
+  event.subjects_json = R"json([{"track_id":4,"class_name":"car","confidence":0.9}])json";
+  ASSERT_TRUE(events_->insert(event).ok());
+
+  const json overview = build_guard_overview(document, *events_, *health_, kNowMs, std::nullopt);
+  ASSERT_EQ(overview.at("alerts").size(), 1U);
+  const json& card = overview.at("alerts").at(0);
+  EXPECT_EQ(card.at("title"), "Car near Loading Bay 2 (10:30 AM)");
+  EXPECT_EQ(card.at("detected"), "Car");
+  EXPECT_NE(card.at("why").get<std::string>().find("Car was seen in Loading Bay 2"),
+            std::string::npos);
+  ASSERT_FALSE(overview.at("camera_list").empty());
+  EXPECT_EQ(overview.at("camera_list").at(0).at("id"), "cam_1");
+
+  const json notifications = sentinel::api::build_notifications(document, *events_, kNowMs);
+  EXPECT_EQ(notifications.at("count"), 1);
+  ASSERT_EQ(notifications.at("alerts").size(), 1U);
+  EXPECT_EQ(notifications.at("alerts").at(0).at("event_id"), "e_any");
+  EXPECT_EQ(notifications.at("alerts").at(0).at("detected"), "Car");
 }

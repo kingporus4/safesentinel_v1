@@ -183,7 +183,15 @@ void apply_type_defaults(RuleDefinition& definition, double baseline_bucket_minu
 }
 
 bool class_in_set(std::string_view class_name, const std::vector<std::string>& classes) {
-  return std::find(classes.begin(), classes.end(), class_name) != classes.end();
+  if (classes.empty()) {
+    return false;
+  }
+  for (const std::string& candidate : classes) {
+    if (candidate == "*" || candidate == class_name) {
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace sentinel::rules

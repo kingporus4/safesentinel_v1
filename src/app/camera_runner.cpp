@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "app/camera_pipeline.hpp"
 #include "app/stream_health.hpp"
@@ -30,6 +33,53 @@ bool is_rtsp_url(std::string_view url) {
 }
 
 }  // namespace
+
+std::string format_event_subjects_json(const std::vector<track::Track>& tracks,
+                                       const rules::RuleEvent& event) {
+  std::set<std::uint64_t> ids(event.track_ids.begin(), event.track_ids.end());
+  for (const char* key : {"track_ids", "pair_track_ids"}) {
+    const auto it = event.metrics.find(key);
+    if (it == event.metrics.end() || !it->is_array()) {
+      continue;
+    }
+    for (const auto& item : *it) {
+      if (item.is_number_integer()) {
+        const std::int64_t value = item.get<std::int64_t>();
+        if (value > 0) {
+          ids.insert(static_cast<std::uint64_t>(value));
+        }
+      }
+    }
+  }
+  nlohmann::json subjects = nlohmann::json::array();
+  if (!ids.empty()) {
+    for (const track::Track& track : tracks) {
+      if (track.state == track::TrackState::removed ||
+          ids.find(track.id) == ids.end()) {
+        continue;
+      }
+      nlohmann::json subject{{"track_id", track.id},
+                             {"class", track.class_name},
+                             {"class_name", track.class_name},
+                             {"confidence", static_cast<double>(track.confidence_ema)},
+                             {"anchor",
+                              nlohmann::json::array({static_cast<double>(track.anchor_x),
+                                                     static_cast<double>(track.anchor_y)})},
+                             {"speed_norm", static_cast<double>(track.speed_norm)}};
+      if (!event.zone_id.empty()) {
+        const auto dwell_it = track.zone_dwell.find(event.zone_id);
+        if (dwell_it != track.zone_dwell.end()) {
+          subject["dwell_seconds"] =
+              dwell_it->second.inside ? dwell_it->second.dwell_seconds
+                                      : dwell_it->second.max_dwell_seconds;
+          subject["inside"] = dwell_it->second.inside;
+        }
+      }
+      subjects.push_back(std::move(subject));
+    }
+  }
+  return subjects.dump();
+}
 
 ResolvedCameraSource resolve_camera_source(
     const CameraRuntimeConfig& camera,
@@ -255,8 +305,7 @@ void CameraRunner::run() {
                            {"zone_id", event.zone_id},
                            {"severity", std::string(rules::to_string(event.severity))}});
           }
-          const std::string subjects_json =
-              nlohmann::json{{"track_ids", event.track_ids}}.dump();
+          const std::string subjects_json = format_event_subjects_json(tracks_snapshot, event);
           if (options_.event_repo != nullptr) {
             core::Status status = core::Status::success();
             switch (event.kind) {

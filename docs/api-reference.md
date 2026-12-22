@@ -76,6 +76,8 @@ unsupported media type, 422 validation error, 429 rate limited, 5xx internal.
 | POST | `/api/events/{id}/ack` | operator+ CSRF | `{action: checked|authorized, reason_code?, note?}` |
 | GET | `/api/events/{id}/snapshot` | viewer+ | JPEG snapshot (id-locked under `snapshots/`, audited) |
 | GET | `/api/events/{id}/clip` | viewer+ | Clip stream/download with Range/206 support (audited) |
+| GET | `/api/notifications` | viewer+ | Plain new-alert cards for the global alert popup (`{alerts:[{event_id,title,detected,subtitle,why,severity,has_snapshot,has_clip,snapshot_url,clip_url,...}],count,server_time_utc}`) |
+| GET | `/api/live/overview` | viewer+ | Client-friendly overview: `site_name, cameras{total,online,offline}, camera_list[{id,name,state,zones}], notices, all_clear, unresolved_count, alerts[], recent_events[]` |
 | GET | `/api/guard/overview` | operator+ | All-clear state, plain alert cards, notices, `guard_ui` settings |
 | GET | `/api/guard/shift-summary` | operator+ | Current/previous shift counts and unresolved items |
 
@@ -110,3 +112,20 @@ frame-ancestors 'none'; base-uri 'self'; form-action 'self'`),
 `X-Permitted-Cross-Domain-Policies: none`, `Cross-Origin-Opener-Policy:
 same-origin`, `Cross-Origin-Resource-Policy: same-origin`; no CORS headers are
 emitted.
+
+## Rule and clip notes
+
+- `target_classes: ["*"]` means **any object class** in the camera model's
+  `class_map` (expanded at rule parse time; semantic validation accepts `*`).
+- `max_event_seconds` (0–86400, optional) rotates a continuously active rule
+  event: at the interval it emits `closed` for the current event and a fresh
+  `confirmed` event with a new id, producing a new snapshot + clip + popup
+  without waiting for cooldown. The Guided Setup wizard enables it by default
+  so continuous presence produces fresh 10-second clips.
+- `events.subjects_json` is an array of detected tracks with `track_id`,
+  `class`/`class_name`, `confidence`, `anchor`, `speed_norm`, and zone dwell
+  metadata; alert/notification cards expose a plain `detected` summary.
+- Example config default evidence is 5 s pre / 5 s post / 10 s max clip; the
+  wizard writes equivalent values for its selected clip length.
+- Built-in `/live` page (viewer+) is the client-facing overview with live
+  camera tiles and plain alert detail; `/guard` remains the operator Co-Pilot.

@@ -495,7 +495,8 @@
         "use_baseline": { "type": "boolean" },
         "min_score": { "type": "number", "minimum": 0, "maximum": 1 },
         "max_alerts_per_hour": { "type": "integer", "minimum": 1, "maximum": 100000 },
-        "escalate_after_seconds": { "type": "number", "minimum": 1, "maximum": 604800 }
+        "escalate_after_seconds": { "type": "number", "minimum": 1, "maximum": 604800 },
+        "max_event_seconds": { "type": "number", "minimum": 0, "maximum": 86400 }
       },
       "allOf": [
         {

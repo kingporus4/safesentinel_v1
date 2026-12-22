@@ -1,5 +1,6 @@
 #include "rules/rule_config.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <string>
@@ -87,6 +88,45 @@ std::vector<std::string> parse_class_set(const json& value) {
     return {value.get<std::string>()};
   }
   return string_list(value);
+}
+
+std::vector<std::string> model_classes_for_camera(const json& document, const json& camera) {
+  std::string model_id;
+  if (camera.contains("runtime_overrides") && camera.at("runtime_overrides").is_object()) {
+    const json& overrides = camera.at("runtime_overrides");
+    if (overrides.contains("inference") && overrides.at("inference").is_object()) {
+      const json& inference = overrides.at("inference");
+      if (inference.contains("model_id") && inference.at("model_id").is_string()) {
+        model_id = inference.at("model_id").get<std::string>();
+      }
+    }
+  }
+  if (model_id.empty()) {
+    const auto runtime = document.find("runtime");
+    if (runtime != document.end() && runtime->is_object() &&
+        runtime->contains("inference") && runtime->at("inference").is_object()) {
+      model_id = runtime->at("inference").value("model_id", std::string{});
+    }
+  }
+  if (model_id.empty()) {
+    return {};
+  }
+  const auto models = document.find("models");
+  if (models == document.end() || !models->is_object() || !models->contains(model_id)) {
+    return {};
+  }
+  const json& entry = models->at(model_id);
+  if (!entry.is_object() || !entry.contains("class_map") || !entry.at("class_map").is_object()) {
+    return {};
+  }
+  std::set<std::string> unique;
+  for (const auto& [key, value] : entry.at("class_map").items()) {
+    (void)key;
+    if (value.is_string() && !value.get<std::string>().empty()) {
+      unique.insert(value.get<std::string>());
+    }
+  }
+  return std::vector<std::string>(unique.begin(), unique.end());
 }
 
 int day_index(std::string_view name) {
@@ -437,6 +477,13 @@ core::Result<CameraRuleSet> parse_camera_rules(const nlohmann::json& document,
     }
     definition.severity = *severity;
     definition.target_classes = string_list(rule_json.value("target_classes", json::array()));
+    if (std::find(definition.target_classes.begin(), definition.target_classes.end(), "*") !=
+        definition.target_classes.end()) {
+      std::vector<std::string> all_classes = model_classes_for_camera(document, *camera);
+      if (!all_classes.empty()) {
+        definition.target_classes = std::move(all_classes);
+      }
+    }
     if (rule_json.contains("zone") && rule_json.at("zone").is_string()) {
       definition.zones.push_back(rule_json.at("zone").get<std::string>());
     }
@@ -453,6 +500,7 @@ core::Result<CameraRuleSet> parse_camera_rules(const nlohmann::json& document,
     definition.min_score = num_or(rule_json, "min_score", 0.6);
     definition.escalate_after_seconds =
         num_or(rule_json, "escalate_after_seconds", 0.0);
+    definition.max_event_seconds = std::max(0.0, num_or(rule_json, "max_event_seconds", 0.0));
     apply_type_defaults(definition, bucket_minutes);
 
     const json& params = rule_json.contains("params") && rule_json.at("params").is_object()

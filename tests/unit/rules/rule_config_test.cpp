@@ -223,6 +223,23 @@ TEST(RuleConfigTest, ParsesAllRuleParamFamilies) {
   EXPECT_DOUBLE_EQ(rules[4].cooldown.seconds, 900.0);
 }
 
+TEST(RuleConfigTest, ExpandsWildcardClassesAndParsesMaxEventSeconds) {
+  json document = minimal_document();
+  document["cameras"][0]["rules"] = json::array({rule_json(R"({
+    "id": "r_any", "name": "Anything moves", "type": "zone_presence", "enabled": true,
+    "severity": "high", "zones": ["loading_bay_2"], "target_classes": ["*"],
+    "schedule": "always", "params": {"min_dwell_seconds": 0}, "notify": [],
+    "max_event_seconds": 10
+  })")});
+  const auto parsed = parse_camera_rules(document, "yard_cam_04");
+  ASSERT_TRUE(parsed.ok()) << parsed.error().describe();
+  ASSERT_EQ(parsed.value().rules.size(), 1U);
+  const sentinel::rules::RuleDefinition& rule = parsed.value().rules[0];
+  EXPECT_DOUBLE_EQ(rule.max_event_seconds, 10.0);
+  EXPECT_EQ(rule.target_classes,
+            (std::vector<std::string>{"bicycle", "bus", "car", "motorcycle", "person", "truck"}));
+}
+
 TEST(RuleConfigTest, ParsesHomographyAndRejectsDegenerateOrInvalidRules) {
   json document = minimal_document();
   document["cameras"][0]["rules"] = json::array({rule_json(R"({

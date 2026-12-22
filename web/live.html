@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Safe Sentinel - Live Overview</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/alert-center.css">
+  <link rel="stylesheet" href="/live.css">
+</head>
+<body data-live-page="1">
+  <header class="live-header">
+    <div class="live-brand">
+      <span class="brand-dot"></span>
+      <div>
+        <div class="live-brand-name">Safe Sentinel</div>
+        <div id="live-site-name" class="live-brand-sub">Live Overview</div>
+      </div>
+    </div>
+    <div id="live-status-pill" class="live-status-pill good">
+      <span class="live-status-dot"></span>
+      <span id="live-status-text">Connecting...</span>
+    </div>
+    <div class="live-header-actions">
+      <span id="live-clock" class="live-clock"></span>
+      <button id="live-sound" type="button" class="btn small ghost">Sound: On</button>
+      <a id="live-guard-link" class="btn small ghost" href="/guard">Guard mode</a>
+      <a id="live-admin-link" class="btn small ghost hidden" href="/">Admin console</a>
+      <button id="live-logout" type="button" class="btn small ghost">Sign out</button>
+    </div>
+  </header>
+
+  <main class="live-main">
+    <section id="live-notices" class="live-notices"></section>
+    <div class="live-layout">
+      <section class="live-cameras-section">
+        <div class="live-section-head">
+          <h2>Cameras</h2>
+          <span id="live-camera-meta" class="muted small"></span>
+        </div>
+        <div id="live-cameras" class="live-cameras-grid">
+          <div class="live-empty">Loading cameras...</div>
+        </div>
+      </section>
+      <aside class="live-side">
+        <section class="live-panel">
+          <div class="live-section-head">
+            <h2>Happening now</h2>
+            <span id="live-alert-count" class="live-count">0</span>
+          </div>
+          <div id="live-active-alerts" class="live-alert-list">
+            <div class="live-quiet">All quiet.</div>
+          </div>
+        </section>
+        <section class="live-panel">
+          <div class="live-section-head">
+            <h2>Recent activity</h2>
+            <span class="muted small">last 24 hours</span>
+          </div>
+          <div id="live-recent" class="live-recent-list">
+            <div class="live-quiet">No activity yet.</div>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <div id="live-modal-root"></div>
+
+  <script src="/desktop-bridge.js"></script>
+  <script src="/alert-center.js"></script>
+  <script src="/live.js"></script>
+</body>
+</html>

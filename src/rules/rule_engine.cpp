@@ -474,6 +474,25 @@ void RuleEngine::advance(RuleRuntime& runtime, Instance& instance, const RuleSig
     instance.last_match_mono_ms = now_mono;
     ++instance.observed_hits;
     apply_signal(false);
+    const std::int64_t max_event_ms = seconds_to_ms(definition.max_event_seconds);
+    if (max_event_ms > 0 && now_mono - instance.active_since_mono_ms >= max_event_ms) {
+      // Fresh event/snapshot/clip while the subject remains matched (Section
+      // 6.8/6.11 repeated-clip support). The new event inherits the active
+      // state without entering cooldown.
+      events.push_back(make_event(RuleEventKind::closed, runtime, instance, now_utc));
+      instance.active_since_mono_ms = now_mono;
+      instance.started_utc_ms = now_utc;
+      instance.event_id = options_.event_id_factory();
+      instance.severity = definition.severity;
+      instance.escalated = false;
+      instance.observed_hits = 1;
+      instance.last_update_emit_mono_ms = now_mono;
+      instance.hits.clear();
+      instance.hits.push_back(now_mono);
+      recompute_score();
+      events.push_back(make_event(RuleEventKind::confirmed, runtime, instance, now_utc));
+      return;
+    }
     bool force_emit = false;
     if (!instance.escalated && definition.escalate_after_seconds > 0.0) {
       const std::int64_t escalate_ms = seconds_to_ms(definition.escalate_after_seconds);

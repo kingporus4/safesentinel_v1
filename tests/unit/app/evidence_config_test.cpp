@@ -73,8 +73,8 @@ TEST(EvidenceConfigTest, ParsesExampleConfig) {
   EXPECT_EQ(config.site_name, "North Logistics Yard");
   EXPECT_EQ(config.site_timezone, "Asia/Kolkata");
   EXPECT_DOUBLE_EQ(config.settings.pre_seconds, 5.0);
-  EXPECT_DOUBLE_EQ(config.settings.post_seconds, 10.0);
-  EXPECT_DOUBLE_EQ(config.settings.max_clip_seconds, 30.0);
+  EXPECT_DOUBLE_EQ(config.settings.post_seconds, 5.0);
+  EXPECT_DOUBLE_EQ(config.settings.max_clip_seconds, 10.0);
   EXPECT_EQ(config.settings.jpeg_quality, 82);
   EXPECT_EQ(config.settings.max_width, 1280);
   EXPECT_TRUE(config.settings.overlay);

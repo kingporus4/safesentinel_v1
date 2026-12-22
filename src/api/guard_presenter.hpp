@@ -17,6 +17,9 @@ namespace sentinel::api {
 nlohmann::json build_guard_overview(const nlohmann::json& document, store::EventRepo& events,
                                     store::HealthRepo& health, std::int64_t now_utc_ms,
                                     std::optional<double> disk_usage_ratio);
+nlohmann::json build_alert_card(const nlohmann::json& document, const store::EventRecord& event);
+nlohmann::json build_notifications(const nlohmann::json& document, store::EventRepo& events,
+                                   std::int64_t now_utc_ms);
 
 nlohmann::json build_guard_shift_summary(const nlohmann::json& document, store::EventRepo& events,
                                          std::int64_t now_utc_ms);

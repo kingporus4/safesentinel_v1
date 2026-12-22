@@ -584,4 +584,33 @@ TEST_F(ApiMediaSystemTest, VerificationHookDegradesSafelyWhenEndpointAbsent) {
   EXPECT_EQ(rejected.status, 422) << rejected.body;
 }
 
+TEST_F(ApiMediaSystemTest, LiveOverviewAndNotificationsForViewers) {
+  HttpSession admin = create_session();
+  const Reply created = admin.post(
+      "/api/users", json{{"username", "watch"}, {"password", "Watch-pass-123"}, {"role", "viewer"}});
+  ASSERT_EQ(created.status, 201) << created.body;
+  HttpSession viewer("127.0.0.1", port_);
+  const Reply login = viewer.login("watch", "Watch-pass-123");
+  ASSERT_EQ(login.status, 200) << login.body;
+
+  const Reply overview = viewer.get("/api/live/overview");
+  ASSERT_EQ(overview.status, 200) << overview.body;
+  const json live_body = overview.json_body();
+  ASSERT_TRUE(live_body.contains("camera_list"));
+  EXPECT_TRUE(live_body.at("camera_list").is_array());
+  EXPECT_TRUE(live_body.at("all_clear").is_boolean());
+  ASSERT_FALSE(live_body.at("alerts").empty());
+
+  const Reply notifications = viewer.get("/api/notifications");
+  ASSERT_EQ(notifications.status, 200) << notifications.body;
+  const json notifications_body = notifications.json_body();
+  ASSERT_GE(notifications_body.at("count").get<int>(), 1);
+  const json alerts = notifications_body.at("alerts");
+  ASSERT_FALSE(alerts.empty());
+  EXPECT_TRUE(alerts.at(0).contains("detected"));
+  EXPECT_TRUE(alerts.at(0).contains("snapshot_url"));
+  EXPECT_TRUE(alerts.at(0).contains("why"));
+  EXPECT_EQ(viewer.get("/api/guard/overview").status, 403);
+}
+
 }  // namespace

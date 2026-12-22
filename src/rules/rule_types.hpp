@@ -118,6 +118,7 @@ struct RuleDefinition {
   bool use_baseline = false;
   double min_score = 0.6;
   double escalate_after_seconds = 0.0;  // 0 = disabled
+  double max_event_seconds = 0.0;       // 0 = disabled; rotate event/clip while matched
   std::string rule_version;             // first 12 hex chars of config SHA-256
 };
 
