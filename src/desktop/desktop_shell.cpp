@@ -18,6 +18,13 @@
 
 #include <nlohmann/json.hpp>
 
+#ifndef interface
+#define interface struct
+#endif
+#ifndef MIDL_INTERFACE
+#define MIDL_INTERFACE(x) struct
+#endif
+
 #include "WebView2.h"
 #include "app/runtime.hpp"
 #include "desktop/desktop_util.hpp"
