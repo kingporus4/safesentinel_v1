@@ -64,8 +64,10 @@
 
     <DirectoryRef Id="ApplicationProgramsFolder">
       <Component Id="StartMenuShortcut" Guid="6E5C2E72-5A9B-4D8A-9C2F-2B7E6F0A4C13" Win64="yes">
-        <Shortcut Id="WebUiShortcut" Name="Safe Sentinel Web UI"
-                  Target="[%(wix).SystemFolder]cmd.exe" Arguments="/c start http://localhost:[SAFE_SENTINEL_PORT]/" />
+        <Shortcut Id="DesktopAppShortcut" Name="Safe Sentinel"
+                  Target="[INSTALLFOLDER]bin\safe-sentinel-desktop.exe"
+                  Arguments='--attach "http://127.0.0.1:[SAFE_SENTINEL_PORT]/"'
+                  WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveProgramsFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\SafeSentinel" Name="installed" Type="integer" Value="1" KeyPath="yes" />
       </Component>

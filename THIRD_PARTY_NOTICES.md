@@ -135,6 +135,37 @@ the site when enabling `async` or `gated` mode; endpoint URLs and API keys are
 never returned by the API and the API key is resolved from an environment
 variable or the encrypted secret store.
 
+## Desktop shell components
+
+| Component | Version | License | Copyright / notice | License text |
+|---|---|---|---|---|
+| Microsoft Edge WebView2 SDK (`WebView2.h`, `WebView2Loader.dll`) | 1.0.4402.50 | BSD-3-Clause | Copyright (C) Microsoft Corporation; the SDK archive ships `NOTICE.txt` with third-party notices | `licenses/webview2_LICENSE.txt`, `licenses/webview2_NOTICE.txt` |
+| GTK 3 (Linux desktop shell; system shared libraries) | distro package (`libgtk-3-0t64` / `libgtk-3-0`) | LGPL-2.1-or-later | Copyright (C) GTK developers and contributors; linked dynamically, not bundled | distro license (`/usr/share/doc/libgtk-3-0t64/copyright`) |
+| WebKitGTK 4.1 (`webkit2gtk-4.1`, `javascriptcoregtk-4.1`; Linux desktop shell; system shared libraries) | distro package (`libwebkit2gtk-4.1-0`) | LGPL-2.1-or-later / BSD-2-Clause | Copyright (C) WebKitGTK developers, Igalia, Apple, and contributors; linked dynamically, not bundled | distro license (`/usr/share/doc/libwebkit2gtk-4.1-0/copyright`) |
+
+- The Windows desktop shell (`safe-sentinel-desktop.exe`) hosts the existing
+  local web UI in a native window through the WebView2 loader. The loader DLL
+  is staged next to the executable and redistributed under the BSD-3-Clause
+  SDK license.
+- The Microsoft Edge **WebView2 Runtime** is not bundled. Like the Windows
+  App Runtime it is an Evergreen machine-wide component installed with Windows
+  11 and current Windows 10 updates, or by an administrator from Microsoft's
+  Evergreen Bootstrapper. The installer documentation lists it as a
+  prerequisite on machines where it is absent.
+- WebView2 is a Chromium-based browser engine: the web UI served by
+  Safe Sentinel is local, same-origin, and Content-Security-Policy restricted
+  to `'self'`; permission requests (camera, microphone, geolocation, etc.) are
+  denied by the desktop host, and external links open in the default browser.
+- The Linux desktop shell (`safe-sentinel-desktop`) uses the distribution's
+  GTK 3 and WebKit2GTK 4.1 shared libraries. They are not bundled: the Linux
+  packages declare them as `Recommends` (headless server installs do not need
+  the desktop runtime libraries) and each distribution's own package supplies
+  the license texts. The shell registers the same local bridge
+  (`window.webkit.messageHandlers.safeSentinel`) as the Windows WebView2
+  shell; permission requests are denied, external links open in the default
+  browser, and downloads are saved to the user's Downloads folder with
+  sanitized, collision-free file names.
+
 ## Planned runtime components (later phases; not linked yet)
 
 | Component | License | Obligation / notes |
@@ -177,3 +208,10 @@ clip frames. FFmpeg libav headers are included by `sentinel-media-child`
    packages (`libcurl4` dependency), and the final OpenH264/H.264 legal
    decision in the installer notice bundle; complete the ADR-002 five-player
    playback matrix for the shipped clip codec.
+7. Keep `licenses/webview2_LICENSE.txt` and `licenses/webview2_NOTICE.txt`
+   together with `WebView2Loader.dll`, and record the Microsoft Edge WebView2
+   Runtime (Evergreen) as a machine prerequisite in the desktop installer
+   documentation and GA notice bundle.
+8. Confirm the Linux desktop package keeps GTK 3 and WebKitGTK 4.1 as
+   dynamically linked distribution dependencies (`Recommends`, not bundled)
+   and that no GTK/WebKit binaries are copied into the Safe Sentinel archives.

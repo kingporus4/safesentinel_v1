@@ -28,6 +28,12 @@ fi
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload >/dev/null 2>&1 || true
 fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications >/dev/null 2>&1 || true
+fi
 
 cat <<'MSG'
 Safe Sentinel installed.
@@ -47,4 +53,8 @@ Safe Sentinel installed.
      before starting the service.
   6. Service logs: journalctl -u safe-sentinel -f
      Data directory: /var/lib/safe-sentinel (preserved on remove; removed on purge).
+  7. Desktop app (optional; needs GTK3 + WebKit2GTK 4.1 runtime libraries):
+       safe-sentinel-desktop --attach http://127.0.0.1:8080/
+     or launch "Safe Sentinel" from the applications menu. Without --attach it
+     starts its own embedded engine with a first-run setup dialog.
 MSG

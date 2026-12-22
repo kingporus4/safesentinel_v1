@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Safe Sentinel
+Comment=Local-first CCTV anomaly detection, evidence and guard console
+Exec=safe-sentinel-desktop
+Icon=safe-sentinel
+Terminal=false
+Categories=Utility;Security;Monitor;
+StartupNotify=true
+StartupWMClass=safe-sentinel-desktop

@@ -327,6 +327,39 @@ TEST(EventRepoTest, UpdatesEvidenceStateAndClearsPaths) {
   EXPECT_EQ(empty_status.error().code, ErrorCode::invalid_argument);
 }
 
+TEST(EventRepoTest, ListsEventsWithSnapshotForDiskPressurePurge) {
+  TempDbPath db_path("events_snapshot_purge_order");
+  Database db = open_migrated(db_path);
+  EventRepo repo(db);
+  EventRecord critical = make_event("evt_snap_critical", "cam1", "2026-12-20T21:00:00.000Z");
+  critical.severity = "critical";
+  EventRecord low_newer = make_event("evt_snap_low_newer", "cam1", "2026-12-20T21:05:00.000Z");
+  low_newer.severity = "low";
+  EventRecord low_oldest = make_event("evt_snap_low_oldest", "cam1", "2026-12-20T21:01:00.000Z");
+  low_oldest.severity = "low";
+  ASSERT_TRUE(repo.insert(critical).ok());
+  ASSERT_TRUE(repo.insert(low_newer).ok());
+  ASSERT_TRUE(repo.insert(low_oldest).ok());
+  ASSERT_TRUE(
+      repo.set_snapshot_path("evt_snap_critical", "snapshots/2026/12/21/evt_snap_critical.jpg", "t")
+          .ok());
+  ASSERT_TRUE(
+      repo.set_snapshot_path("evt_snap_low_newer", "snapshots/2026/12/21/evt_snap_low_newer.jpg",
+                             "t")
+          .ok());
+  ASSERT_TRUE(
+      repo.set_snapshot_path("evt_snap_low_oldest", "snapshots/2026/12/21/evt_snap_low_oldest.jpg",
+                             "t")
+          .ok());
+
+  const auto listed = repo.list_events_with_snapshot();
+  ASSERT_TRUE(listed.ok());
+  ASSERT_EQ(listed.value().size(), 3U);
+  EXPECT_EQ(listed.value()[0].id, "evt_snap_low_oldest");
+  EXPECT_EQ(listed.value()[1].id, "evt_snap_low_newer");
+  EXPECT_EQ(listed.value()[2].id, "evt_snap_critical");
+}
+
 TEST(EventRepoTest, StartupRecoveryClosesActiveEventsAndFailsInterruptedClips) {
   TempDbPath db_path("events_recovery");
   Database db = open_migrated(db_path);

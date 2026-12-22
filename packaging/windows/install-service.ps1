@@ -9,6 +9,7 @@ param(
   [string]$SourceDir = "",
   [string]$SetupToken = "",
   [switch]$OpenFirewall,
+  [switch]$Kiosk,
   [switch]$SkipCopy
 )
 
@@ -98,13 +99,25 @@ if ($OpenFirewall) {
   }
 }
 
-# Start Menu shortcut to the local UI.
+# Start Menu shortcut to the native desktop app attached to the local service.
+# When the desktop executable is absent, fall back to opening the web UI URL.
 try {
   $shortcutPath = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Safe Sentinel.lnk"
   $shell = New-Object -ComObject WScript.Shell
   $shortcut = $shell.CreateShortcut($shortcutPath)
-  $shortcut.TargetPath = "http://localhost:$Port/"
-  $shortcut.Description = "Safe Sentinel Web UI"
+  $desktopExe = Join-Path $InstallDir "bin\safe-sentinel-desktop.exe"
+  if (Test-Path $desktopExe) {
+    $shortcut.TargetPath = $desktopExe
+    $shortcut.Arguments = '--attach "http://127.0.0.1:{0}/"' -f $Port
+    if ($Kiosk) { $shortcut.Arguments += " --kiosk" }
+    $shortcut.WorkingDirectory = $InstallDir
+    $shortcut.IconLocation = "$desktopExe,0"
+    $shortcut.Description = "Safe Sentinel desktop app"
+  } else {
+    if ($Kiosk) { Write-Warning "Kiosk mode needs bin\safe-sentinel-desktop.exe; shortcut opens the web UI instead." }
+    $shortcut.TargetPath = "http://127.0.0.1:$Port/"
+    $shortcut.Description = "Safe Sentinel Web UI"
+  }
   $shortcut.Save()
 } catch {
   Write-Warning "Could not create Start Menu shortcut: $_"
@@ -119,6 +132,7 @@ Write-Host "  Install : $InstallDir"
 Write-Host "  Data    : $DataDir"
 Write-Host "  Config  : $configPath"
 Write-Host "  Web UI  : http://localhost:$Port/ (private firewall rule only if -OpenFirewall was used)"
+Write-Host "  Desktop : `"$InstallDir\bin\safe-sentinel-desktop.exe`" --attach http://127.0.0.1:$Port/ (Start Menu shortcut)"
 Write-Host "  Setup token (first run only): $SetupToken"
 Write-Host "  1. Place the detector model at $InstallDir\models\dfine_nano.onnx and verify its SHA-256."
 Write-Host "  2. Edit $configPath and set camera/alert environment variables (Machine scope) or use the encrypted secret store."

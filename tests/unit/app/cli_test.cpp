@@ -169,6 +169,44 @@ TEST(CliTest, ParsesHelpAndVersion) {
   expect_usage_error({"--version", "--diagnostics"}, "cannot be combined");
 }
 
+TEST(CliTest, ParsesDesktopShellOptions) {
+  {
+    const auto parsed = sentinel::app::parse_cli({"--attach", "http://127.0.0.1:8080", "--kiosk"});
+    ASSERT_TRUE(parsed.ok()) << parsed.error().describe();
+    EXPECT_EQ(parsed.value().command, Command::run);
+    EXPECT_EQ(parsed.value().attach_url, "http://127.0.0.1:8080");
+    EXPECT_TRUE(parsed.value().kiosk);
+    EXPECT_FALSE(parsed.value().config_explicit);
+    EXPECT_FALSE(parsed.value().data_explicit);
+  }
+  {
+    const auto parsed = sentinel::app::parse_cli(
+        {"--config", "site.json", "--data-dir", "d", "--kiosk"});
+    ASSERT_TRUE(parsed.ok()) << parsed.error().describe();
+    EXPECT_TRUE(parsed.value().config_explicit);
+    EXPECT_TRUE(parsed.value().data_explicit);
+    EXPECT_EQ(parsed.value().config_path, std::filesystem::path("site.json"));
+    EXPECT_EQ(parsed.value().data_dir, std::filesystem::path("d"));
+  }
+  {
+    const auto parsed = sentinel::app::parse_cli({"--attach=https://sentinel.local:8443/"});
+    ASSERT_TRUE(parsed.ok()) << parsed.error().describe();
+    EXPECT_EQ(parsed.value().attach_url, "https://sentinel.local:8443/");
+    EXPECT_FALSE(parsed.value().kiosk);
+  }
+  {
+    const auto parsed = sentinel::app::parse_cli({"--kiosk"});
+    ASSERT_TRUE(parsed.ok()) << parsed.error().describe();
+    EXPECT_TRUE(parsed.value().attach_url.empty());
+    EXPECT_TRUE(parsed.value().kiosk);
+  }
+  expect_usage_error({"--attach", "ftp://host"}, "invalid value 'ftp://host' for --attach");
+  expect_usage_error({"--attach", "http://"}, "invalid value 'http://' for --attach");
+  expect_usage_error({"--attach", "http://host name"}, "for --attach");
+  expect_usage_error({"--attach"}, "option '--attach' requires a value");
+  expect_usage_error({"--kiosk=1"}, "unknown option '--kiosk'");
+}
+
 TEST(CliTest, RejectsUnknownAndPositionalArguments) {
   expect_usage_error({"--unknown"}, "unknown option '--unknown'");
   expect_usage_error({"--config", "site.json", "extra"}, "unexpected positional argument 'extra'");
@@ -208,9 +246,10 @@ TEST(CliTest, UsageTextCoversLockedFlagsAndExitCodes) {
   const std::string_view usage = sentinel::app::usage_text();
   for (const std::string_view flag :
        {"--config", "--data-dir", "--port", "--validate-config", "--simulate-video",
-        "--diagnostics", "--version", "--help"}) {
+        "--diagnostics", "--attach", "--kiosk", "--version", "--help"}) {
     EXPECT_NE(usage.find(flag), std::string_view::npos) << flag;
   }
+  EXPECT_NE(usage.find("Desktop shell options (safe-sentinel-desktop):"), std::string_view::npos);
   EXPECT_NE(usage.find("Exit codes:"), std::string_view::npos);
 }
 

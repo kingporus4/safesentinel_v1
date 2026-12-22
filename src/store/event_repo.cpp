@@ -439,6 +439,20 @@ Result<std::vector<EventRecord>> EventRepo::list_events_with_clip() const {
       {});
 }
 
+Result<std::vector<EventRecord>> EventRepo::list_events_with_snapshot() const {
+  if (!db_->is_open()) {
+    return Error{ErrorCode::db_error, "database connection is not open", "event_repo"};
+  }
+  return query_records(
+      *db_,
+      std::string("SELECT ") + kSelectColumns +
+          " FROM events WHERE snapshot_path IS NOT NULL AND snapshot_path != '' "
+          "ORDER BY CASE severity WHEN 'low' THEN 0 WHEN 'medium' THEN 1 "
+          "WHEN 'high' THEN 2 WHEN 'critical' THEN 3 ELSE 4 END ASC, "
+          "started_at_utc ASC, id ASC",
+      {});
+}
+
 Result<std::vector<EventRecord>> EventRepo::list_with_evidence_before(
     std::string_view started_before_utc, std::size_t limit) const {
   if (!db_->is_open()) {

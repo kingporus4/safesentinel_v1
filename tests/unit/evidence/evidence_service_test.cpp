@@ -13,7 +13,9 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -980,6 +982,128 @@ TEST_F(EvidenceServiceTest, StorageBudgetTriggersOldestClipPurge) {
   auto third = event_repo_->get("evt_b3");
   ASSERT_TRUE(third.ok() && third.value().has_value());
   EXPECT_EQ(third.value()->clip_path, "clips/2026/01/01/evt_b3.mp4");
+}
+
+TEST_F(EvidenceServiceTest, DiskWatermarkPurgesSnapshotsAfterClipsWhenStillCritical) {
+  const std::filesystem::path clip_dir = data_dir_ / "clips" / "2026" / "01" / "01";
+  const std::filesystem::path snap_dir = data_dir_ / "snapshots" / "2026" / "01" / "01";
+  std::filesystem::create_directories(clip_dir);
+  std::filesystem::create_directories(snap_dir);
+  const auto add_event = [&](const std::string& id, const std::string& started_utc,
+                             const std::string& severity) {
+    ASSERT_TRUE(event_repo_->insert(make_event(id, "cam_1", started_utc, severity)).ok());
+    const std::string clip_rel = "clips/2026/01/01/" + id + ".mp4";
+    const std::string snap_rel = "snapshots/2026/01/01/" + id + ".jpg";
+    ASSERT_TRUE(event_repo_->set_snapshot_path(id, snap_rel, started_utc).ok());
+    ASSERT_TRUE(event_repo_->set_clip_result(id, "ready", clip_rel, started_utc).ok());
+    std::ofstream(clip_dir / (id + ".mp4")) << "clip-bytes";
+    std::ofstream(snap_dir / (id + ".jpg")) << "snapshot-bytes";
+  };
+  add_event("evt_low", "2026-01-01T00:00:00.000Z", "low");
+  add_event("evt_high", "2026-01-01T00:01:00.000Z", "high");
+
+  auto options = base_options();
+  options.settings.max_storage_gb = 0.0;
+  options.disk_usage_ratio = [&clip_dir, &snap_dir](const std::filesystem::path&) {
+    if (count_files(clip_dir) > 0) {
+      return 0.95;  // critical while any clip remains
+    }
+    if (count_files(snap_dir) > 0) {
+      return 0.92;  // still critical after clips are gone -> snapshots go too
+    }
+    return 0.70;
+  };
+  service_ = std::make_unique<EvidenceService>(std::move(options));
+  service_->run_maintenance(kBase);
+
+  EXPECT_EQ(count_files(clip_dir), 0U);
+  EXPECT_EQ(count_files(snap_dir), 0U);
+  for (const char* id : {"evt_low", "evt_high"}) {
+    auto fetched = event_repo_->get(id);
+    ASSERT_TRUE(fetched.ok() && fetched.value().has_value());
+    EXPECT_FALSE(fetched.value()->clip_path.has_value());
+    EXPECT_FALSE(fetched.value()->snapshot_path.has_value());
+  }
+  EXPECT_EQ(metrics_.counter("evidence_purged_clips"), 2);
+  EXPECT_EQ(metrics_.counter("evidence_purged_snapshots"), 2);
+
+  const auto events = system_repo_->list_recent(20);
+  ASSERT_TRUE(events.ok());
+  bool saw_unrecovered = false;
+  for (const auto& record : events.value()) {
+    if (record.code == "disk_pressure_unrecovered") {
+      saw_unrecovered = true;
+    }
+  }
+  EXPECT_FALSE(saw_unrecovered);
+}
+
+TEST_F(EvidenceServiceTest, DiskPressureUnrecoveredIsRecordedOncePerEpisode) {
+  double ratio = 0.95;
+  auto options = base_options();
+  options.settings.max_storage_gb = 0.0;
+  options.disk_usage_ratio = [&ratio](const std::filesystem::path&) { return ratio; };
+  service_ = std::make_unique<EvidenceService>(std::move(options));
+
+  const auto count_code = [&](std::string_view code) {
+    const auto events = system_repo_->list_recent(50);
+    if (!events.ok()) {
+      return 0;
+    }
+    int count = 0;
+    for (const auto& record : events.value()) {
+      if (record.code == code) {
+        ++count;
+      }
+    }
+    return count;
+  };
+
+  service_->run_maintenance(kBase);
+  service_->run_maintenance(kBase + 1);
+  EXPECT_EQ(count_code("disk_critical"), 1);
+  EXPECT_EQ(count_code("disk_pressure_unrecovered"), 1);
+
+  ratio = 0.50;
+  service_->run_maintenance(kBase + 2);
+  EXPECT_EQ(count_code("disk_recovered"), 1);
+
+  ratio = 0.95;
+  service_->run_maintenance(kBase + 3);
+  EXPECT_EQ(count_code("disk_critical"), 2);
+  EXPECT_EQ(count_code("disk_pressure_unrecovered"), 2);
+}
+
+TEST_F(EvidenceServiceTest, BackgroundMaintenanceRunsAtStartupWhenIdle) {
+  const std::filesystem::path snap_dir = data_dir_ / "snapshots" / "2026" / "01" / "01";
+  std::filesystem::create_directories(snap_dir);
+  const std::string now_utc = sentinel::core::format_utc_ms(sentinel::core::utc_now_ms());
+  ASSERT_TRUE(event_repo_->insert(make_event("evt_bg", "cam_1", now_utc)).ok());
+  const std::string snap_rel = "snapshots/2026/01/01/evt_bg.jpg";
+  ASSERT_TRUE(event_repo_->set_snapshot_path("evt_bg", snap_rel, now_utc).ok());
+  std::ofstream(snap_dir / "evt_bg.jpg") << "snapshot";
+
+  auto options = base_options();
+  options.background_maintenance = true;
+  options.maintenance_interval_ms = 1000;
+  options.disk_usage_ratio = [](const std::filesystem::path&) { return 0.95; };
+  service_ = std::make_unique<EvidenceService>(std::move(options));
+  ASSERT_TRUE(service_->start().ok());
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  bool purged = false;
+  while (std::chrono::steady_clock::now() < deadline) {
+    const auto fetched = event_repo_->get("evt_bg");
+    if (fetched.ok() && fetched.value().has_value() &&
+        !fetched.value()->snapshot_path.has_value()) {
+      purged = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  EXPECT_TRUE(purged);
+  EXPECT_FALSE(std::filesystem::exists(snap_dir / "evt_bg.jpg"));
+  EXPECT_EQ(metrics_.counter("evidence_purged_snapshots"), 1);
 }
 
 TEST_F(EvidenceServiceTest, EndEventAfterClipFinalizedIsIgnored) {

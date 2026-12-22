@@ -32,6 +32,13 @@ int main(int argc, char** argv) {
     }
 
     const sentinel::app::CliOptions& options = parsed.value();
+    if (options.command != sentinel::app::Command::show_help &&
+        options.command != sentinel::app::Command::show_version &&
+        (!options.attach_url.empty() || options.kiosk)) {
+      std::cerr << "safe-sentinel: --attach and --kiosk are desktop shell options; "
+                   "run 'safe-sentinel-desktop' instead.\n";
+      return sentinel::app::kExitUsage;
+    }
     switch (options.command) {
       case sentinel::app::Command::show_help:
         std::cout << sentinel::app::usage_text();

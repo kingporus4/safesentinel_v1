@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-RUN cmake --preset linux-release -DSENTINEL_BUILD_TESTS=OFF \
+RUN cmake --preset linux-release -DSENTINEL_BUILD_TESTS=OFF -DSENTINEL_BUILD_DESKTOP=OFF \
     && cmake --build --preset linux-release --target safe-sentinel sentinel-media-child
 
 FROM ubuntu:24.04 AS runtime

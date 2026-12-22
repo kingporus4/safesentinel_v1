@@ -79,13 +79,32 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
   ASSERT_EQ(guard.status, 200) << guard.body;
   EXPECT_NE(guard.header("Content-Type").find("text/html"), std::string::npos);
   EXPECT_NE(guard.body.find("All Clear"), std::string::npos);
+  EXPECT_NE(guard.body.find("src=\"/desktop-bridge.js\""), std::string::npos);
   EXPECT_NE(guard.body.find("src=\"/guard.js\""), std::string::npos);
   EXPECT_NE(guard.body.find("href=\"/guard.css\""), std::string::npos);
   EXPECT_NE(guard.body.find("Checked / Handled"), std::string::npos);
   EXPECT_NE(guard.body.find("Authorized / Ignore"), std::string::npos);
   EXPECT_EQ(guard.body.find("http://"), std::string::npos);
+  // The bridge must load before the guard controller uses it.
+  const auto bridge_pos = guard.body.find("src=\"/desktop-bridge.js\"");
+  const auto guard_js_pos = guard.body.find("src=\"/guard.js\"");
+  EXPECT_LT(bridge_pos, guard_js_pos);
 
-  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js"}) {
+  const Reply bridge = anonymous.get("/desktop-bridge.js", /*use_auth=*/false);
+  ASSERT_EQ(bridge.status, 200) << bridge.body;
+  EXPECT_NE(bridge.header("Content-Type").find("javascript"), std::string::npos)
+      << bridge.header("Content-Type");
+  EXPECT_NE(bridge.body.find("window.chrome.webview"), std::string::npos);
+  EXPECT_NE(bridge.body.find("notifyAlert"), std::string::npos);
+  EXPECT_NE(bridge.body.find("'notify'"), std::string::npos);
+  EXPECT_NE(bridge.body.find("event_id"), std::string::npos);
+
+  const Reply guard_js = anonymous.get("/guard.js", /*use_auth=*/false);
+  ASSERT_EQ(guard_js.status, 200) << guard_js.body;
+  EXPECT_NE(guard_js.body.find("SafeSentinelDesktop"), std::string::npos);
+  EXPECT_NE(guard_js.body.find("notifyDesktop"), std::string::npos);
+
+  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js", "/desktop-bridge.js"}) {
     const Reply script = anonymous.get(path, /*use_auth=*/false);
     ASSERT_EQ(script.status, 200) << path;
     EXPECT_NE(script.header("Content-Type").find("javascript"), std::string::npos)
@@ -107,7 +126,7 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
 
 TEST_F(ApiWebUiTest, ScriptsAvoidInlineHandlersAndDangerousPatterns) {
   HttpSession anonymous("127.0.0.1", port_);
-  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js"}) {
+  for (const char* path : {"/admin.js", "/admin-config.js", "/guard.js", "/desktop-bridge.js"}) {
     const Reply script = anonymous.get(path, /*use_auth=*/false);
     ASSERT_EQ(script.status, 200) << path;
     // CSP script-src 'self' forbids inline handlers; keep scripts clean.

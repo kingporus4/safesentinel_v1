@@ -151,7 +151,8 @@ class EvidenceService {
   void flush();
 
   // Deletes evidence older than retention_days, enforces disk watermarks and
-  // max_storage_gb (purges oldest/lowest-severity clips first).
+  // max_storage_gb (purges oldest/lowest-severity clips first, then snapshots
+  // when pressure persists) and records unrecoverable-pressure system events.
   void run_maintenance(std::int64_t now_wall_ms);
 
   [[nodiscard]] std::vector<std::string> codec_chain() const;

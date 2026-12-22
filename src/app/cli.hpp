@@ -33,10 +33,18 @@ struct CliOptions {
   Command command = Command::run;
   std::filesystem::path config_path = "configs/sentinel.json";
   std::filesystem::path data_dir = "data";
+  // True when --config / --data-dir was passed explicitly; the desktop shell
+  // uses per-user defaults otherwise.
+  bool config_explicit = false;
+  bool data_explicit = false;
   std::uint16_t port = 8080;
   std::string bind_address = "0.0.0.0";  // HTTP UI bind address (--bind)
   std::filesystem::path config_to_validate;  // validate_config only
   std::filesystem::path video_path;          // simulate_video only
+  // Desktop shell (safe-sentinel-desktop) options. The headless engine rejects
+  // them with a usage error instead of silently ignoring them.
+  std::string attach_url;  // --attach: existing Safe Sentinel server URL
+  bool kiosk = false;      // --kiosk: borderless fullscreen window
 };
 
 // Parses arguments excluding argv[0]. Supports "--name value" and

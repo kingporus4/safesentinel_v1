@@ -34,6 +34,8 @@ REQUIRED_LICENSE_FILES = [
     "opencv.txt",
     "opencv_COPYRIGHT.txt",
     "spdlog.txt",
+    "webview2_LICENSE.txt",
+    "webview2_NOTICE.txt",
 ]
 
 # Pinned runtime/test components (keep in sync with cmake/Dependencies.cmake and
@@ -135,6 +137,31 @@ COMPONENTS = [
         "hash": "9de44ef21c61ed0ab09d2f3d3ee31fb3d51b7c2926c6da4623f409df8ba2f510",
         "notice": "cpp-httplib",
         "scope": "required",
+    },
+    {
+        "name": "microsoft-webview2-sdk",
+        "version": "1.0.4402.50",
+        "license": "BSD-3-Clause",
+        "url": "https://learn.microsoft.com/microsoft-edge/webview2/",
+        "hash": "Microsoft.Web.WebView2.1.0.4402.50",
+        "notice": "Microsoft Edge WebView2",
+        "scope": "required",
+    },
+    {
+        "name": "gtk3",
+        "version": "system",
+        "license": "LGPL-2.1-or-later",
+        "url": "https://www.gtk.org/",
+        "notice": "GTK 3",
+        "scope": "system",
+    },
+    {
+        "name": "webkit2gtk-4.1",
+        "version": "system",
+        "license": "LGPL-2.1-or-later",
+        "url": "https://webkitgtk.org/",
+        "notice": "WebKitGTK",
+        "scope": "system",
     },
     {
         "name": "dfine-nano-coco",

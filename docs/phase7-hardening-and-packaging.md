@@ -66,25 +66,34 @@ Audited and hardened in this phase (regression tests in
 - **Linux (`scripts/package_linux.sh`):** builds `safe-sentinel-<ver>-linux-x64.tar.gz`
   and `.deb`. Layout: `/opt/safe-sentinel/{bin,lib,web,licenses,models,configs,share/doc}`,
   `/etc/safe-sentinel/sentinel.json` (model path rewritten) + `sentinel.env.example`,
-  `/var/lib/safe-sentinel`, `/usr/bin/safe-sentinel` wrapper, and a hardened
-  systemd unit (`safe-sentinel` user, `NoNewPrivileges`, `ProtectSystem=strict`,
-  `ProtectHome`, `PrivateTmp`, `ReadWritePaths=/var/lib/safe-sentinel /etc/safe-sentinel`,
-  kernel/cgroup restrictions, `AF_INET/AF_INET6/AF_UNIX`). `postinst` creates
-  the user/data dirs/env template and prints setup steps; `prerm` stops/disables
-  the service; `postrm remove` preserves site data and `purge` removes it.
-  Bundles `libonnxruntime.so*` in `/opt/safe-sentinel/lib`.
+  `/var/lib/safe-sentinel`, `/usr/bin/safe-sentinel` and
+  `/usr/bin/safe-sentinel-desktop` wrappers, desktop entry + hicolor icon under
+  `/usr/share/`, and a hardened systemd unit (`safe-sentinel` user,
+  `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`,
+  `ReadWritePaths=/var/lib/safe-sentinel /etc/safe-sentinel`, kernel/cgroup
+  restrictions, `AF_INET/AF_INET6/AF_UNIX`). `/opt/safe-sentinel/bin` includes
+  `safe-sentinel`, `sentinel-media-child` and `safe-sentinel-desktop` (GTK 3 +
+  WebKit2GTK 4.1 system libraries, declared as `.deb` `Recommends`).
+  `postinst` creates the user/data dirs/env template, refreshes icon/desktop
+  caches when available and prints setup steps; `prerm` stops/disables the
+  service; `postrm remove` preserves site data and `purge` removes it. Bundles
+  `libonnxruntime.so*` in `/opt/safe-sentinel/lib`.
 - **Windows (`scripts/package_windows.ps1` + `packaging/windows/`):** builds
-  `safe-sentinel-<ver>-windows-x64.zip` (binaries, FFmpeg DLLs, `onnxruntime.dll`,
-  VC++ runtime DLLs when `VCToolsRedistDir` is available, web/licenses/configs/
-  docs, service scripts and WiX template). `install-service.ps1` copies to
-  `C:\Program Files\SafeSentinel`, creates `C:\ProgramData\SafeSentinel` with a
-  LocalService ACL, writes the initial config, generates/persists the first-run
-  setup token in machine env + data dir, registers/starts the `SafeSentinel`
-  service as `NT AUTHORITY\LocalService`, optionally adds a Private-profile
-  firewall rule, creates a Start Menu shortcut, and prints instructions.
-  `uninstall-service.ps1` removes the service/shortcut/install dir and
-  preserves data unless `-RemoveData`. `safe-sentinel.wxs` is the WiX MSI
-  template for the signed release pipeline.
+  `safe-sentinel-<ver>-windows-x64.zip` (binaries incl.
+  `safe-sentinel-desktop.exe` + `WebView2Loader.dll`, FFmpeg DLLs,
+  `onnxruntime.dll`, VC++ runtime DLLs when `VCToolsRedistDir` is available,
+  web/licenses/configs/docs, service scripts and WiX template).
+  `install-service.ps1` copies to `C:\Program Files\SafeSentinel`, creates
+  `C:\ProgramData\SafeSentinel` with a LocalService ACL, writes the initial
+  config, generates/persists the first-run setup token in machine env + data
+  dir, registers/starts the `SafeSentinel` service as
+  `NT AUTHORITY\LocalService`, optionally adds a Private-profile firewall rule,
+  creates a Start Menu shortcut to `safe-sentinel-desktop.exe --attach
+  "http://127.0.0.1:<Port>/"` (with `--kiosk` when `-Kiosk` is passed), and
+  prints instructions. `uninstall-service.ps1` stops desktop instances, removes
+  the service/shortcut/install dir and preserves data unless `-RemoveData`.
+  `safe-sentinel.wxs` is the WiX MSI template (including
+  `DesktopAppShortcut`) for the signed release pipeline.
 - **Docker (`Dockerfile`, `docker-compose.yml`, `packaging/docker/entrypoint.sh`):**
   multi-stage build from Ubuntu 24.04; runtime runs as non-root UID 10001,
   copies binaries + bundled ONNX Runtime, seeds config on first start, exposes
@@ -129,6 +138,8 @@ Audited and hardened in this phase (regression tests in
   review/localization.
 - `docs/support-runbook.md` — diagnostics, common incident playbook, recovery.
 - `docs/api-reference.md` — HTTP API v1 reference and security headers.
+- `docs/desktop-app.md` — native desktop shell (`safe-sentinel-desktop`) modes,
+  bridge protocol, per-user files, packaging and limitations.
 
 ## 6. G7 status
 

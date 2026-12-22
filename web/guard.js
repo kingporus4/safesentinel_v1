@@ -122,6 +122,14 @@
     });
   }
 
+  function notifyDesktop(alerts) {
+    var bridge = window.SafeSentinelDesktop;
+    if (!bridge || typeof bridge.notifyAlert !== 'function') { return; }
+    alerts.forEach(function (alert) {
+      try { bridge.notifyAlert(alert); } catch (err) { /* best effort */ }
+    });
+  }
+
   function showMessage(title, text, withLink) {
     $('all-clear').classList.add('hidden');
     $('alert-view').classList.add('hidden');
@@ -353,9 +361,13 @@
     var incoming = Array.isArray(overview.alerts) ? overview.alerts : [];
     var visible = incoming.filter(function (alert) { return !state.dismissed.has(alert.event_id); });
     var hasNew = false;
+    var newAlerts = [];
     visible.forEach(function (alert) {
       if (!state.seen.has(alert.event_id)) {
-        if (!state.firstLoad) { hasNew = true; }
+        if (!state.firstLoad) {
+          hasNew = true;
+          newAlerts.push(alert);
+        }
         state.seen.add(alert.event_id);
       }
     });
@@ -372,7 +384,10 @@
     $('clear-shift').textContent = shift
       ? shift.name + ' • ' + shift.start + '–' + shift.end + ' • 0 active issues'
       : 'Quiet shift • 0 active issues';
-    if (hasNew && visible.length > 0) { playChime(); }
+    if (hasNew && visible.length > 0) {
+      playChime();
+      notifyDesktop(newAlerts);
+    }
     renderAlert();
   }
 

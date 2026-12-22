@@ -97,6 +97,9 @@ class EventRepo {
   // Events that still hold a clip path, ordered for disk-pressure purge:
   // low severity first, then oldest first.
   Result<std::vector<EventRecord>> list_events_with_clip() const;
+  // Events that still hold a snapshot path, ordered for disk-pressure purge:
+  // low severity first, then oldest first.
+  Result<std::vector<EventRecord>> list_events_with_snapshot() const;
   // Events started before `started_before_utc` that still reference a snapshot
   // or clip file (retention purge), oldest first.
   Result<std::vector<EventRecord>> list_with_evidence_before(std::string_view started_before_utc,

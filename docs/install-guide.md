@@ -15,9 +15,15 @@ CycloneDX SBOM (`dist/sbom.cdx.json`).
 - **Linux runtime packages:** `libsodium23` (or newer), libcurl, FFmpeg shared
   libs (`libavformat`/`libavcodec`/`libavutil`/`libswscale`), `libgomp1`.
   `libonnxruntime.so.1.32.0` is bundled in `/opt/safe-sentinel/lib`.
+  The optional desktop app additionally needs GTK 3 and WebKit2GTK 4.1 runtime
+  libraries (`libgtk-3-0t64` / `libgtk-3-0`, `libwebkit2gtk-4.1-0`); the `.deb`
+  lists them under `Recommends`, so headless servers do not need them.
 - **Windows runtime:** Windows 10 22H2+ / Windows 11 x64; VC++ runtime DLLs are
   bundled in the zip when the build host exposes `VCToolsRedistDir`, otherwise
-  install the Microsoft Visual C++ Redistributable (x64).
+  install the Microsoft Visual C++ Redistributable (x64). The desktop app
+  (`safe-sentinel-desktop.exe`) also requires the Microsoft Edge **WebView2
+  Runtime** (Evergreen, not bundled; installed by default on Windows 11 and
+  current Windows 10).
 
 ## Release artifacts
 
@@ -40,15 +46,18 @@ Linux package layout:
 
 | Path | Purpose |
 |---|---|
-| `/opt/safe-sentinel/bin` | `safe-sentinel`, `sentinel-media-child` |
+| `/opt/safe-sentinel/bin` | `safe-sentinel`, `sentinel-media-child`, `safe-sentinel-desktop` |
 | `/opt/safe-sentinel/lib` | bundled `libonnxruntime.so*` |
-| `/opt/safe-sentinel/web` | admin console + Guard Co-Pilot assets |
+| `/opt/safe-sentinel/web` | admin console + Guard Co-Pilot assets (incl. `desktop-bridge.js`) |
 | `/opt/safe-sentinel/licenses`, `models/manifest.json`, `configs`, `share/doc` | notices, model manifest, example config, docs/SBOM |
 | `/etc/safe-sentinel/sentinel.json` | site config (rewritten model path; writable by service for UI apply) |
 | `/etc/safe-sentinel/sentinel.env` | secrets/environment template (0600 root-owned) |
 | `/var/lib/safe-sentinel` | SQLite DB, events, snapshots, clips, logs, secrets.enc, backups |
 | `/lib/systemd/system/safe-sentinel.service` | hardened systemd unit |
 | `/usr/bin/safe-sentinel` | wrapper setting `LD_LIBRARY_PATH` for CLI validation |
+| `/usr/bin/safe-sentinel-desktop` | wrapper setting `LD_LIBRARY_PATH` for the desktop app |
+| `/usr/share/applications/safe-sentinel-desktop.desktop` | applications-menu entry for the desktop app |
+| `/usr/share/icons/hicolor/256x256/apps/safe-sentinel.png` | application icon |
 
 ## Linux `.deb` install
 
@@ -63,6 +72,9 @@ sudo systemctl enable --now safe-sentinel
 journalctl -u safe-sentinel -f
 # First run: open http://<host>:8080/ and use the setup token printed to the journal,
 # or set SAFE_SENTINEL_SETUP_TOKEN in /etc/safe-sentinel/sentinel.env beforehand.
+# Optional desktop app against the running service (needs the GTK3/WebKit2GTK
+# runtime libraries; the .deb recommends them):
+#   safe-sentinel-desktop --attach http://127.0.0.1:8080/
 ```
 
 Uninstall:
@@ -87,6 +99,8 @@ PowerShell prompt:
 .\packaging\windows\install-service.ps1 -Port 8080
 # optional Private-profile firewall rule:
 .\packaging\windows\install-service.ps1 -Port 8080 -OpenFirewall
+# shortcut starts the desktop app in kiosk mode:
+.\packaging\windows\install-service.ps1 -Port 8080 -Kiosk
 ```
 
 The script copies the package to `C:\Program Files\SafeSentinel`, creates
@@ -94,9 +108,12 @@ The script copies the package to `C:\Program Files\SafeSentinel`, creates
 `sentinel.json` from the example (model path rewritten), registers and starts
 the `SafeSentinel` service as `NT AUTHORITY\LocalService`, stores a generated
 first-run token in `C:\ProgramData\SafeSentinel\setup-token.txt` and Machine
-environment `SAFE_SENTINEL_SETUP_TOKEN`, adds a Start Menu shortcut, and prints
-the URL/token. Place the model in
+environment `SAFE_SENTINEL_SETUP_TOKEN`, adds a Start Menu shortcut to
+`safe-sentinel-desktop.exe --attach "http://127.0.0.1:<Port>/"` (adding
+`--kiosk` with `-Kiosk`; falls back to the web UI URL if the desktop binary is
+missing), and prints the URL/token. Place the model in
 `C:\Program Files\SafeSentinel\models\dfine_nano.onnx` before starting.
+`uninstall-service.ps1` stops running desktop instances before cleanup.
 
 Uninstall (data preserved by default):
 
@@ -109,6 +126,33 @@ Uninstall (data preserved by default):
 `packaging/windows/safe-sentinel.wxs` is the WiX MSI template; a signed MSI is
 built in the release pipeline with the WiX toolset and `signtool` (not part of
 the default CI build), then tested on clean Windows 10/11 VMs.
+
+## Desktop application
+
+Both packages include `safe-sentinel-desktop`, a native window around the same
+web UI:
+
+- **Attached to the installed service:** the Windows Start Menu shortcut (and
+  the WiX `DesktopAppShortcut`) starts
+  `safe-sentinel-desktop.exe --attach "http://127.0.0.1:<Port>/"`; on Linux
+  run `safe-sentinel-desktop --attach http://127.0.0.1:8080/` or launch
+  **Safe Sentinel** from the applications menu and point it at the service.
+- **Standalone / embedded:** running `safe-sentinel-desktop` without
+  `--attach` starts its own runtime on a loopback ephemeral port, stores
+  per-user config/data (`%LOCALAPPDATA%\SafeSentinel` on Windows,
+  `~/.local/share/SafeSentinel` on Linux) and shows a first-run setup dialog
+  with the setup token filled into the setup page.
+- Windows: the close button hides to the tray and monitoring continues; use
+  the tray menu to reopen, open Guard mode, toggle kiosk mode or quit.
+- Linux: closing the window quits; use the systemd service plus `--attach` for
+  always-on monitoring. Desktop notifications still work while the app runs.
+- Kiosk mode: `--kiosk` (or the tray/menu toggle), `F11` toggles, `Esc` exits.
+- Native alerts require no browser: `web/desktop-bridge.js` forwards new Guard
+  alerts to the shell (tray balloon on Windows, desktop notification on Linux);
+  clicking a notification opens Guard mode.
+
+See `docs/desktop-app.md` for modes, per-user file locations, bridge protocol,
+security notes and limitations.
 
 ## Docker (optional)
 
@@ -144,8 +188,9 @@ add `extra_hosts: ["host.docker.internal:host-gateway"]`).
 
 ## First-run flow
 
-1. Open `http://<host>:8080/`, enter the one-time setup token, create the admin
-   account (password >= 10 chars) and set site name/timezone.
+1. Open `http://<host>:8080/` (or the desktop app) and enter the one-time setup
+   token (the desktop app shows it in a dialog and fills it in automatically),
+   create the admin account (password >= 10 chars) and set site name/timezone.
 2. Cameras: test the RTSP sub-stream URL, capture a snapshot, draw zones/privacy
    masks, add rules from templates.
 3. Alert channels: configure Telegram/webhook via environment/secret store and

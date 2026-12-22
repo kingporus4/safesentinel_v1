@@ -298,6 +298,7 @@ struct EvidenceService::Impl {
   std::vector<std::unique_ptr<ClipEncoder>> encoders;
   std::int64_t last_maintenance_ms = 0;
   std::atomic<bool> disk_warning_active{false};
+  std::atomic<bool> disk_unrecovered_active{false};
 
   // --- Small helpers -------------------------------------------------------
 
@@ -678,16 +679,17 @@ struct EvidenceService::Impl {
           } else {
             clip_cv.wait(lock, [this] { return stopping || !clip_queue.empty(); });
           }
-          if (clip_queue.empty()) {
-            if (stopping) {
-              break;
-            }
-            const std::int64_t now = core::utc_now_ms();
-            if (options.background_maintenance &&
-                now - last_maintenance_ms >= options.maintenance_interval_ms) {
-              last_maintenance_ms = now;
-              run_maintenance_now = true;
-            }
+          if (clip_queue.empty() && stopping) {
+            break;
+          }
+        }
+        // Maintenance is time-driven, independent of clip load: a sustained
+        // event stream must never starve retention or disk-pressure recovery.
+        if (!stopping && options.background_maintenance) {
+          const std::int64_t now = core::utc_now_ms();
+          if (now - last_maintenance_ms >= options.maintenance_interval_ms) {
+            last_maintenance_ms = now;
+            run_maintenance_now = true;
           }
         }
         if (!run_maintenance_now && !clip_queue.empty()) {
@@ -816,7 +818,9 @@ struct EvidenceService::Impl {
       std::lock_guard<std::mutex> lock(mutex);
       stopping = false;
       started = true;
-      last_maintenance_ms = core::utc_now_ms();
+      // Run the first maintenance pass on the first idle tick so a disk that
+      // is already under pressure recovers before the first clip event.
+      last_maintenance_ms = 0;
     }
     frame_thread = std::thread([this] { frame_loop(); });
     clip_thread = std::thread([this] { clip_loop(); });
@@ -1078,15 +1082,17 @@ struct EvidenceService::Impl {
           bool clear_clip = false;
           if (record.snapshot_path.has_value() && !record.snapshot_path->empty()) {
             std::error_code ec;
-            std::filesystem::remove(options.data_dir / *record.snapshot_path, ec);
+            if (std::filesystem::remove(options.data_dir / *record.snapshot_path, ec)) {
+              ++purged_snapshots;
+            }
             clear_snapshot = true;
-            ++purged_snapshots;
           }
           if (record.clip_path.has_value() && !record.clip_path->empty()) {
             std::error_code ec;
-            std::filesystem::remove(options.data_dir / *record.clip_path, ec);
+            if (std::filesystem::remove(options.data_dir / *record.clip_path, ec)) {
+              ++purged_clips;
+            }
             clear_clip = true;
-            ++purged_clips;
           }
           if (clear_snapshot || clear_clip) {
             const Status cleared = options.event_repo->clear_evidence_paths(
@@ -1101,16 +1107,30 @@ struct EvidenceService::Impl {
     }
 
     // 2. Disk watermarks (Section 6.11): critical usage or storage budget =>
-    //    purge oldest clips, low severity first, until back under the warn
-    //    ratio and the storage budget.
+    //    purge oldest/lowest-severity clips first, then snapshots, until back
+    //    under the warn ratio and the storage budget. Snapshot purging keeps
+    //    recovery possible when clips alone cannot reclaim enough space (e.g.
+    //    a shared system volume). Unrecoverable pressure is recorded once per
+    //    episode, and recovery closes the episode.
     double ratio = current_disk_ratio();
     std::uint64_t storage = evidence_storage_bytes();
     const std::uint64_t budget = storage_budget_bytes();
     const auto over_budget = [&]() { return budget > 0 && storage > budget; };
-    if (ratio >= options.settings.disk_critical_ratio || over_budget()) {
+    const auto above_warn = [&]() {
+      return ratio >= options.settings.disk_warn_ratio || over_budget();
+    };
+    const auto above_critical = [&]() {
+      return ratio >= options.settings.disk_critical_ratio || over_budget();
+    };
+    const auto subtract_file_size = [&storage](std::uintmax_t size) {
+      if (size > 0 && storage >= static_cast<std::uint64_t>(size)) {
+        storage -= static_cast<std::uint64_t>(size);
+      }
+    };
+    if (above_critical()) {
       if (!disk_warning_active.exchange(true)) {
         record_system_event("critical", "disk_critical",
-                            "Evidence disk usage is critical; purging oldest clips",
+                            "Evidence disk usage is critical; purging oldest evidence",
                             {{"disk_usage_ratio", ratio}});
       }
       if (options.event_repo != nullptr) {
@@ -1119,23 +1139,25 @@ struct EvidenceService::Impl {
           log_warn("clip purge query failed", {{"detail", clips.error().describe()}});
         } else {
           for (const store::EventRecord& record : clips.value()) {
-            if (ratio < options.settings.disk_warn_ratio && !over_budget()) {
+            if (!above_warn()) {
               break;
             }
             std::error_code ec;
             const std::filesystem::path file = options.data_dir / *record.clip_path;
             const std::uintmax_t size = std::filesystem::file_size(file, ec);
             ec.clear();
-            std::filesystem::remove(file, ec);
-            if (ec) {
+            const bool removed = std::filesystem::remove(file, ec);
+            if (removed && !ec) {
+              subtract_file_size(size);
+            } else {
               storage = evidence_storage_bytes();
-            } else if (size > 0 && storage >= static_cast<std::uint64_t>(size)) {
-              storage -= static_cast<std::uint64_t>(size);
             }
             const Status cleared =
                 options.event_repo->clear_evidence_paths(record.id, false, true, now_utc);
             if (cleared) {
-              ++purged_clips;
+              if (removed) {
+                ++purged_clips;
+              }
             } else {
               log_warn("cannot clear purged clip path",
                        {{"event_id", record.id}, {"detail", cleared.error().describe()}});
@@ -1144,18 +1166,66 @@ struct EvidenceService::Impl {
           }
         }
       }
-      if (ratio >= options.settings.disk_critical_ratio || over_budget()) {
+      if (above_warn() && options.event_repo != nullptr) {
+        const auto snapshots = options.event_repo->list_events_with_snapshot();
+        if (!snapshots) {
+          log_warn("snapshot purge query failed", {{"detail", snapshots.error().describe()}});
+        } else {
+          for (const store::EventRecord& record : snapshots.value()) {
+            if (!above_warn()) {
+              break;
+            }
+            std::error_code ec;
+            const std::filesystem::path file = options.data_dir / *record.snapshot_path;
+            const std::uintmax_t size = std::filesystem::file_size(file, ec);
+            ec.clear();
+            const bool removed = std::filesystem::remove(file, ec);
+            if (removed && !ec) {
+              subtract_file_size(size);
+            } else {
+              storage = evidence_storage_bytes();
+            }
+            const Status cleared =
+                options.event_repo->clear_evidence_paths(record.id, true, false, now_utc);
+            if (cleared) {
+              if (removed) {
+                ++purged_snapshots;
+              }
+            } else {
+              log_warn("cannot clear purged snapshot path",
+                       {{"event_id", record.id}, {"detail", cleared.error().describe()}});
+            }
+            ratio = current_disk_ratio();
+          }
+        }
+      }
+      if (above_critical()) {
         log_error("evidence disk usage critical",
                   {{"disk_usage_ratio", ratio}, {"max_storage_gb", options.settings.max_storage_gb}});
+        if (!disk_unrecovered_active.exchange(true)) {
+          record_system_event(
+              "critical", "disk_pressure_unrecovered",
+              "Evidence disk usage remains critical after purging all evidence; free disk space",
+              {{"disk_usage_ratio", ratio},
+               {"max_storage_gb", options.settings.max_storage_gb},
+               {"evidence_storage_bytes", storage}});
+        }
+      } else {
+        disk_unrecovered_active.store(false);
       }
-    } else if (ratio >= options.settings.disk_warn_ratio) {
-      if (!disk_warning_active.exchange(true)) {
-        record_system_event("warn", "disk_warn", "Evidence disk usage is above the warning level",
+    } else {
+      disk_unrecovered_active.store(false);
+      if (ratio >= options.settings.disk_warn_ratio) {
+        if (!disk_warning_active.exchange(true)) {
+          record_system_event("warn", "disk_warn", "Evidence disk usage is above the warning level",
+                              {{"disk_usage_ratio", ratio}});
+        }
+        log_warn("evidence disk usage above warning level", {{"disk_usage_ratio", ratio}});
+      } else if (disk_warning_active.exchange(false)) {
+        record_system_event("info", "disk_recovered",
+                            "Evidence disk usage returned below the warning level",
                             {{"disk_usage_ratio", ratio}});
       }
-      log_warn("evidence disk usage above warning level", {{"disk_usage_ratio", ratio}});
-    } else {
-      disk_warning_active.store(false);
     }
 
     if (options.metrics != nullptr) {

@@ -20,9 +20,9 @@ GIT_SHA="$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 NAME="safe-sentinel-${VERSION}-linux-x64"
 BIN_DIR="$BUILD_DIR/bin"
 
-for required in safe-sentinel sentinel-media-child; do
+for required in safe-sentinel sentinel-media-child safe-sentinel-desktop; do
   if [ ! -x "$BIN_DIR/$required" ]; then
-    echo "missing build output: $BIN_DIR/$required" >&2
+    echo "missing build output: $BIN_DIR/$required (desktop needs GTK3 + WebKit2GTK 4.1 dev packages; configure with SENTINEL_BUILD_DESKTOP=ON)" >&2
     exit 1
   fi
 done
@@ -35,11 +35,13 @@ rm -rf "$STAGE" "$DEB_ROOT"
 PKG="$STAGE/opt/safe-sentinel"
 mkdir -p "$PKG/bin" "$PKG/lib" "$PKG/web" "$PKG/licenses" "$PKG/models" \
          "$PKG/configs" "$PKG/share/doc" "$STAGE/etc/safe-sentinel" \
-         "$STAGE/usr/bin" "$STAGE/lib/systemd/system" "$STAGE/var/lib/safe-sentinel" \
+         "$STAGE/usr/bin" "$STAGE/usr/share/applications" \
+         "$STAGE/usr/share/icons/hicolor/256x256/apps" \
+         "$STAGE/lib/systemd/system" "$STAGE/var/lib/safe-sentinel" \
          "$STAGE/packaging"
 
-cp "$BIN_DIR/safe-sentinel" "$BIN_DIR/sentinel-media-child" "$PKG/bin/"
-chmod 0755 "$PKG/bin/safe-sentinel" "$PKG/bin/sentinel-media-child"
+cp "$BIN_DIR/safe-sentinel" "$BIN_DIR/sentinel-media-child" "$BIN_DIR/safe-sentinel-desktop" "$PKG/bin/"
+chmod 0755 "$PKG/bin/safe-sentinel" "$PKG/bin/sentinel-media-child" "$PKG/bin/safe-sentinel-desktop"
 
 ONNX_LIB="$(find "$BUILD_DIR/_deps" -maxdepth 6 -type f -name 'libonnxruntime.so.1.32.0' 2>/dev/null | head -n1 || true)"
 if [ -z "$ONNX_LIB" ]; then
@@ -77,6 +79,19 @@ export LD_LIBRARY_PATH=/opt/safe-sentinel/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PAT
 exec /opt/safe-sentinel/bin/safe-sentinel "$@"
 WRAPPER
 chmod 0755 "$STAGE/usr/bin/safe-sentinel"
+
+cat > "$STAGE/usr/bin/safe-sentinel-desktop" <<'WRAPPER'
+#!/bin/sh
+export LD_LIBRARY_PATH=/opt/safe-sentinel/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+exec /opt/safe-sentinel/bin/safe-sentinel-desktop "$@"
+WRAPPER
+chmod 0755 "$STAGE/usr/bin/safe-sentinel-desktop"
+cp "$ROOT/packaging/linux/safe-sentinel-desktop.desktop" \
+   "$STAGE/usr/share/applications/safe-sentinel-desktop.desktop"
+chmod 0644 "$STAGE/usr/share/applications/safe-sentinel-desktop.desktop"
+cp "$ROOT/assets/safe-sentinel.png" \
+   "$STAGE/usr/share/icons/hicolor/256x256/apps/safe-sentinel.png"
+chmod 0644 "$STAGE/usr/share/icons/hicolor/256x256/apps/safe-sentinel.png"
 
 printf 'version=%s\ngit_sha=%s\nbuilt_utc=%s\n' "$VERSION" "$GIT_SHA" \
   "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STAGE/var/lib/safe-sentinel/.keep-version"
@@ -128,6 +143,7 @@ Architecture: amd64
 Maintainer: Safe Sentinel <support@safe-sentinel.local>
 Installed-Size: $SIZE_KB
 Depends: $DEPENDS
+Recommends: libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0
 Homepage: https://github.com/kingporus4/safesentinel_v1
 Description: Safe Sentinel CCTV anomaly detection node
  Local-first edge appliance for explainable CCTV anomaly alerts with evidence.

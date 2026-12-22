@@ -356,6 +356,34 @@ Implemented and covered by tests:
   - Documentation set: install guide, operator quickstart, tuning guide,
     backup/restore, privacy notice template, support runbook and API reference
     (see `docs/`).
+- Native desktop shell (`safe-sentinel-desktop`, Win32 + WebView2 on Windows,
+  GTK 3 + WebKit2GTK 4.1 on Linux):
+  - Embeds the Safe Sentinel runtime on a loopback ephemeral port with
+    per-user config/data (`%LOCALAPPDATA%\SafeSentinel` on Windows,
+    `$XDG_DATA_HOME/SafeSentinel` = `~/.local/share/SafeSentinel` on Linux), or
+    attaches to an existing server with `--attach <url>`; `--config` and
+    `--data-dir` override the embedded defaults.
+  - First-run setup dialog shows the one-time token and autofills the setup
+    form; single-instance activation; window geometry persistence; kiosk mode
+    (`--kiosk`, `F11` toggle, `Esc` exit); Windows tray icon with Open / Guard /
+    Kiosk / Quit and close-to-tray; same-origin `window.open` opens a new app
+    window while external links go to the system browser; downloads go to the
+    user's Downloads folder with sanitized, collision-free names; page
+    permissions are denied; devtools only with
+    `SAFE_SENTINEL_DESKTOP_DEVTOOLS=1`.
+  - `web/desktop-bridge.js` exposes `window.SafeSentinelDesktop.notifyAlert`
+    over WebView2 `chrome.webview.postMessage` or WebKit
+    `window.webkit.messageHandlers.safeSentinel`; the Guard page notifies only
+    for newly seen alerts (after its chime), the host shows suppressed-while-
+    foreground native notifications (tray balloon on Windows, `GNotification` on
+    Linux) with a 1.5 s debounce / 15 s per-event dedup, and notification clicks
+    open Guard mode. Documented in `docs/desktop-app.md`.
+  - Packaged in the Windows zip (`safe-sentinel-desktop.exe` +
+    `WebView2Loader.dll`, Start Menu/WiX shortcut `--attach ... [--kiosk]`) and
+    Linux `.deb`/`.tar.gz` (`/usr/bin/safe-sentinel-desktop` wrapper, `.desktop`
+    entry, hicolor icon, `Recommends` GTK3/WebKitGTK); CI installs the
+    GTK/WebKitGTK dev packages and smoke-checks the Linux desktop binary;
+    `api_web_ui_test` covers the bridge/guard wiring.
 
 Not yet implemented:
 
@@ -390,12 +418,18 @@ Not yet implemented:
 ## Prerequisites
 
 - CMake 3.25+, Ninja, and a C++20 compiler (GCC 12+, Clang 16+, or MSVC 2022).
-- Linux: `libsodium-dev`, `libcurl4-openssl-dev`, and FFmpeg libav development
-  packages:
-  `sudo apt-get install -y libsodium-dev libcurl4-openssl-dev ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev`.
+- Linux: `libsodium-dev`, `libcurl4-openssl-dev`, FFmpeg libav development
+  packages, and (for the desktop shell) `pkg-config`, `libgtk-3-dev` and
+  `libwebkit2gtk-4.1-dev`:
+  `sudo apt-get install -y libsodium-dev libcurl4-openssl-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev ffmpeg libavformat-dev libavcodec-dev libavutil-dev libswscale-dev`.
+  Pass `-DSENTINEL_BUILD_DESKTOP=OFF` to skip the desktop target on headless
+  build hosts (the Docker builder does this).
   Windows: no extra install. libsodium 1.0.22, OpenCV 4.14.0, the LGPL FFmpeg
   shared archive and ONNX Runtime 1.32.0 CPU are fetched automatically
-  (ONNX Runtime is downloaded and hash-verified on Linux too).
+  (ONNX Runtime is downloaded and hash-verified on Linux too). Running
+  `safe-sentinel-desktop.exe` on Windows additionally needs the Microsoft Edge
+  WebView2 Runtime (Evergreen, not bundled; present by default on Windows 11
+  and current Windows 10).
 - Network access on the first configure so CMake can fetch and verify the
   pinned third-party archives listed in `cmake/Dependencies.cmake`. The static
   OpenCV build and the ONNX Runtime archives make the first build noticeably
@@ -418,7 +452,8 @@ ctest --preset windows-mingw-debug --output-on-failure
 Linux (CI):
 
 ```bash
-sudo apt-get install -y libsodium-dev ninja-build ffmpeg \
+sudo apt-get install -y libsodium-dev ninja-build pkg-config \
+  libgtk-3-dev libwebkit2gtk-4.1-dev ffmpeg \
   libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev
 cmake --preset linux-release
 cmake --build --preset linux-release
@@ -448,6 +483,21 @@ Exit codes: 0 success, 1 invalid or unreadable configuration, 2 usage error,
             3 command unavailable in this build,
             4 runtime startup or video simulation failed.
 ```
+
+Desktop shell (`safe-sentinel-desktop`, see `docs/desktop-app.md`):
+
+```text
+safe-sentinel-desktop [--attach <url>] [--kiosk] [--config <path>] [--data-dir <path>]
+```
+
+Without `--attach` it starts an embedded engine on a loopback ephemeral port
+and opens the web UI in a native window (Win32 + WebView2 on Windows, GTK 3 +
+WebKit2GTK 4.1 on Linux); with `--attach http://host:8080/` it points at an
+existing server. `--kiosk` starts fullscreen (`F11` toggles, `Esc` exits).
+On Windows the close button hides to the tray and `safe-sentinel-desktop.exe` is
+the Start Menu shortcut target created by `install-service.ps1` (add `-Kiosk`
+for a kiosk shortcut); on Linux the `.deb`/`.tar.gz` install a
+`safe-sentinel-desktop` wrapper, desktop entry and icon.
 
 `--validate-config` prints `{"ok", "errors", "warnings"}` and exits `0` for a
 valid config (warnings allowed) or `1` when the file is unreadable/invalid:
@@ -670,14 +720,21 @@ src/verify/   IVerifier contract, verification config/HTTP client (OpenAI-
 src/api/      embedded HTTP server, auth/RBAC, config lifecycle, REST/media routes,
               Guard presenter, preview cache, diagnostics/backup ZIP
 web/          vanilla HTML5/CSS/JS admin console (index.html, admin.js,
-              admin-config.js) and Guard Co-Pilot view (guard.html, guard.js)
-packaging/    Linux postinst/prerm/postrm + hardened systemd unit + env template,
-              Windows install/uninstall service scripts + WiX MSI template,
-              Docker entrypoint
+              admin-config.js), Guard Co-Pilot view (guard.html, guard.js) and
+              the native-shell bridge (desktop-bridge.js)
+src/desktop/  native desktop shell: Win32 + WebView2 host (main.cpp,
+              desktop_shell.cpp, webview_host.cpp, tray.cpp) and Linux GTK 3 +
+              WebKit2GTK 4.1 host (main_linux.cpp, desktop_shell_linux.cpp)
+assets/       Safe Sentinel application icon (.ico for Windows, .png for Linux)
+third_party/webview2/  vendored WebView2 SDK headers, x64 loader DLL and licenses
+packaging/    Windows install/uninstall service scripts + WiX MSI template,
+              Linux postinst/prerm/postrm + hardened systemd unit + env template +
+              desktop entry, Docker entrypoint
 scripts/      local RTSP loop rig, Linux/Windows packaging scripts, soak harness
 tools/check_licenses.py  license verification + CycloneDX SBOM generator
 Dockerfile / docker-compose.yml  optional container build/runtime
 docs/benchmarks/  Phase 2 reference benchmark reports and Phase 7 hardening notes
+docs/desktop-app.md  desktop shell modes, bridge protocol, packaging, limits
 tests/        unit tests, golden fixtures, integration tests (media pipeline,
               mock Telegram/webhook HTTP delivery, API red-team, runtime soak),
               test helper executables, vision bench/tools
@@ -695,7 +752,7 @@ tests/        unit tests, golden fixtures, integration tests (media pipeline,
 - Phase 7 hardening, observability and packaging:
   `docs/phase7-hardening-and-packaging.md`
 - Installation/operations/API: `docs/install-guide.md`,
-  `docs/operator-quickstart.md`, `docs/tuning-guide.md`,
+  `docs/operator-quickstart.md`, `docs/desktop-app.md`, `docs/tuning-guide.md`,
   `docs/backup-restore.md`, `docs/support-runbook.md`, `docs/api-reference.md`,
   `docs/privacy-notice-template.md`
 - Performance/soak notes: `docs/benchmarks/phase2-dev-hardware.md`,

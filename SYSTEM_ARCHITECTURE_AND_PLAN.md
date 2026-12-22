@@ -710,6 +710,17 @@ Window values are folded into the hourly bucket's Welford statistics: `n += 1`, 
 
 **API surface:** see Section 18.2.
 
+**Desktop shell host add-on (implemented):** `safe-sentinel-desktop` is an
+optional native window around the same embedded web UI (no separate frontend,
+no API changes): Win32 + Microsoft Edge WebView2 on Windows, GTK 3 + WebKit2GTK
+4.1 on Linux. It either embeds the runtime on a loopback ephemeral port with
+per-user config/data or attaches to an existing server with `--attach <url>`,
+and adds tray/close-to-tray (Windows), kiosk mode (`--kiosk`, F11/Esc), native
+alerts through `web/desktop-bridge.js`, same-origin new app windows, external
+links in the default browser, downloads to the user's Downloads folder, denied
+page permissions and first-run token display/autofill. See
+`docs/desktop-app.md`.
+
 ### 6.16 Observability (`src/core/metrics.*`, `src/core/logging.*`)
 
 - **Structured logs:** JSON lines to `data/logs/sentinel.log`, rotation 10 MB × 10, plus console in foreground; fields: ts, level, component, camera_id, event_id, thread, message, error_code. Secret redaction filter. Per-component levels configurable.
@@ -1964,13 +1975,20 @@ Production-grade means every layer has automated proof and operational validatio
 **Windows MSI:**
 - Install binary, web assets, model, licenses, example config to `C:\Program Files\SafeSentinel`.
 - Create service `SafeSentinel` running as dedicated virtual service account or `LocalService`; data dir `C:\ProgramData\SafeSentinel` with ACL.
-- Create Start Menu shortcut to open UI (`http://localhost:8080`), firewall rule for LAN UI port (opt-in checkbox; default private networks only).
+- Create Start Menu shortcut to open UI: the packaged desktop app
+  `safe-sentinel-desktop.exe --attach "http://127.0.0.1:<Port>/"` (add
+  `--kiosk` for a kiosk shortcut), falling back to the browser URL if the
+  desktop binary is absent; firewall rule for LAN UI port (opt-in checkbox;
+  default private networks only).
 - First-run: service not started until site config created? Recommended flow: installer optionally launches browser setup wizard (local-only token printed to installer log/console) or starts service with setup mode (UI reachable only localhost until admin created).
 - Uninstaller preserves data dir unless checkbox "remove all data and clips" selected; service removed cleanly.
 - Code signing (Authenticode) before GA.
 
 **Linux `.deb`:**
 - Installs `/opt/safe-sentinel/` (binary, web, models, licenses), `/etc/safe-sentinel/sentinel.json` (example installed if absent), `/var/lib/safe-sentinel/` data dir, systemd unit `safe-sentinel.service` with hardening directives, user `safe-sentinel`.
+- Also installs the optional desktop app (`safe-sentinel-desktop` wrapper,
+  `.desktop` entry and icon; GTK 3/WebKit2GTK 4.1 runtime libraries listed as
+  `Recommends`, not required on headless servers).
 - Post-install prints URL and first-run token location; `systemctl status/enable` documented.
 - Config file `/etc/safe-sentinel/sentinel.json` can reference env secrets via `/etc/safe-sentinel/sentinel.env` (EnvironmentFile, mode 0600).
 

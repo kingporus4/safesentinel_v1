@@ -23,6 +23,8 @@ if ($LASTEXITCODE -eq 0) {
   Write-Host "Service $ServiceName removed."
 }
 
+Get-Process -Name "safe-sentinel-desktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
 if ($CloseFirewall) {
   $ruleName = "Safe Sentinel Web UI ($Port)"
   Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue

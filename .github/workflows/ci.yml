@@ -59,8 +59,9 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsodium-dev ninja-build ffmpeg \
-            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev
+          sudo apt-get install -y pkg-config libsodium-dev ninja-build ffmpeg \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev
       - name: Configure
         run: cmake --preset linux-release
       - name: Build
@@ -72,11 +73,15 @@ jobs:
           ./build/linux-release/bin/safe-sentinel --version
           ./build/linux-release/bin/safe-sentinel --validate-config configs/sentinel.example.json
           ./build/linux-release/bin/safe-sentinel --simulate-video tests/fixtures/video/sample_160x90_10fps.mp4
+          ./build/linux-release/bin/safe-sentinel-desktop --version
+          ./build/linux-release/bin/safe-sentinel-desktop --help
       - name: License checks and SBOM
         run: python3 tools/check_licenses.py --sbom dist/sbom.cdx.json
       - name: Package Linux tar.gz and .deb
         run: |
           bash scripts/package_linux.sh --build-dir build/linux-release --out-dir dist
+          tar -tzf dist/safe-sentinel-*-linux-x64.tar.gz | grep -q 'opt/safe-sentinel/bin/safe-sentinel-desktop'
+          tar -tzf dist/safe-sentinel-*-linux-x64.tar.gz | grep -q 'usr/share/applications/safe-sentinel-desktop.desktop'
           dpkg-deb --info dist/*.deb | head -n 20
           dpkg-deb --contents dist/*.deb | head -n 25
       - name: Upload Linux packages
@@ -104,8 +109,9 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsodium-dev ninja-build ffmpeg \
-            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev
+          sudo apt-get install -y pkg-config libsodium-dev ninja-build ffmpeg \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libcurl4-openssl-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build

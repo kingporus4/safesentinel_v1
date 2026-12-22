@@ -383,3 +383,134 @@ target_link_libraries(safe_sentinel
 )
 sentinel_apply_strict_warnings(safe_sentinel)
 sentinel_apply_sanitizers(safe_sentinel)
+
+# ---------------------------------------------------------------------------
+# safe-sentinel-desktop: native desktop shell.
+#   Windows: Win32 + WebView2, WebView2Loader.dll staged next to the exe.
+#   Linux: GTK3 + WebKit2GTK 4.1 (system libraries).
+# Embeds the runtime on a loopback ephemeral port, or attaches to an existing
+# server with --attach.
+# ---------------------------------------------------------------------------
+if(SENTINEL_BUILD_DESKTOP AND WIN32)
+  set(SENTINEL_DESKTOP_ICON "${CMAKE_SOURCE_DIR}/assets/safe-sentinel.ico")
+  set(SENTINEL_DESKTOP_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/desktop/desktop.manifest")
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/desktop/resource.rc.in"
+    "${CMAKE_BINARY_DIR}/generated/desktop/resource.rc"
+    @ONLY
+  )
+  set(SENTINEL_DESKTOP_WEBVIEW2_DIR "${CMAKE_SOURCE_DIR}/third_party/webview2")
+  # windres cannot handle space-separated include paths propagated from the
+  # linked libraries, and the resource script has no #include dependencies, so
+  # compile it as a standalone object instead of as a target source.
+  if(MINGW)
+    set(SENTINEL_DESKTOP_RC "${CMAKE_BINARY_DIR}/generated/desktop/resource.rc")
+    set(SENTINEL_DESKTOP_RC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/safe-sentinel-desktop-resource.obj")
+    add_custom_command(
+      OUTPUT "${SENTINEL_DESKTOP_RC_OBJECT}"
+      COMMAND "${CMAKE_RC_COMPILER}" -O coff "${SENTINEL_DESKTOP_RC}"
+              "${SENTINEL_DESKTOP_RC_OBJECT}"
+      DEPENDS "${SENTINEL_DESKTOP_RC}" "${SENTINEL_DESKTOP_ICON}"
+              "${SENTINEL_DESKTOP_MANIFEST}"
+      COMMENT "Compiling Safe Sentinel desktop resources"
+      VERBATIM
+    )
+    set(SENTINEL_DESKTOP_RESOURCE_SOURCE "${SENTINEL_DESKTOP_RC_OBJECT}")
+  else()
+    set(SENTINEL_DESKTOP_RESOURCE_SOURCE "${CMAKE_BINARY_DIR}/generated/desktop/resource.rc")
+  endif()
+
+  add_executable(safe_sentinel_desktop WIN32
+    desktop/main.cpp
+    desktop/desktop_shell.cpp
+    desktop/webview_host.cpp
+    desktop/tray.cpp
+    desktop/desktop_util.cpp
+    "${SENTINEL_DESKTOP_RESOURCE_SOURCE}"
+  )
+  set_target_properties(safe_sentinel_desktop PROPERTIES OUTPUT_NAME "safe-sentinel-desktop")
+  target_include_directories(safe_sentinel_desktop
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+  )
+  target_include_directories(safe_sentinel_desktop
+    SYSTEM PRIVATE
+      "${SENTINEL_DESKTOP_WEBVIEW2_DIR}/include"
+  )
+  target_compile_definitions(safe_sentinel_desktop
+    PRIVATE
+      NOMINMAX
+      WIN32_LEAN_AND_MEAN
+      UNICODE
+      _UNICODE
+      SENTINEL_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(safe_sentinel_desktop
+    PRIVATE
+      sentinel::app
+      user32
+      gdi32
+      shell32
+      ole32
+      oleaut32
+      dwmapi
+  )
+  if(MSVC)
+    target_link_options(safe_sentinel_desktop PRIVATE /MANIFEST:NO)
+  elseif(MINGW)
+    # GNU ld merges the toolchain's default-manifest.o with the manifest
+    # resource compiled from our .rc and fails ("multiple non-default
+    # manifests"). Override the GCC endfile spec to drop default-manifest.o
+    # for this target only.
+    execute_process(
+      COMMAND "${CMAKE_CXX_COMPILER}" -dumpspecs
+      OUTPUT_VARIABLE _sentinel_gcc_specs
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _sentinel_gcc_specs_result
+    )
+    if(_sentinel_gcc_specs_result EQUAL 0)
+      string(REPLACE "%:if-exists(default-manifest.o%s)" ""
+             _sentinel_gcc_specs "${_sentinel_gcc_specs}")
+      set(_sentinel_desktop_specs
+          "${CMAKE_BINARY_DIR}/generated/desktop/mingw-no-default-manifest.specs")
+      file(WRITE "${_sentinel_desktop_specs}" "${_sentinel_gcc_specs}\n")
+      target_link_options(safe_sentinel_desktop PRIVATE "-specs=${_sentinel_desktop_specs}")
+    endif()
+  endif()
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_custom_command(TARGET safe_sentinel_desktop POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${SENTINEL_DESKTOP_WEBVIEW2_DIR}/x64/WebView2Loader.dll"
+        "$<TARGET_FILE_DIR:safe_sentinel_desktop>/WebView2Loader.dll"
+      COMMENT "Staging WebView2Loader.dll next to safe-sentinel-desktop.exe"
+      VERBATIM
+    )
+  endif()
+  sentinel_apply_strict_warnings(safe_sentinel_desktop)
+  sentinel_apply_sanitizers(safe_sentinel_desktop)
+elseif(SENTINEL_BUILD_DESKTOP AND UNIX AND NOT APPLE)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
+  pkg_check_modules(WEBKIT2GTK REQUIRED IMPORTED_TARGET webkit2gtk-4.1 javascriptcoregtk-4.1)
+  add_executable(safe_sentinel_desktop
+    desktop/main_linux.cpp
+    desktop/desktop_shell_linux.cpp
+  )
+  set_target_properties(safe_sentinel_desktop PROPERTIES OUTPUT_NAME "safe-sentinel-desktop")
+  target_include_directories(safe_sentinel_desktop
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+  )
+  target_compile_definitions(safe_sentinel_desktop
+    PRIVATE
+      SENTINEL_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  target_link_libraries(safe_sentinel_desktop
+    PRIVATE
+      sentinel::app
+      PkgConfig::GTK3
+      PkgConfig::WEBKIT2GTK
+  )
+  sentinel_apply_strict_warnings(safe_sentinel_desktop)
+  sentinel_apply_sanitizers(safe_sentinel_desktop)
+endif()

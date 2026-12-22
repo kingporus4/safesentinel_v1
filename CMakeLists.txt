@@ -17,6 +17,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 option(SENTINEL_BUILD_TESTS "Build the GoogleTest unit test suites" ON)
+option(SENTINEL_BUILD_DESKTOP "Build the native desktop shell (WebView2 on Windows, WebKitGTK on Linux)" ON)
 option(SENTINEL_SANITIZE_ADDRESS "Enable AddressSanitizer (GCC/Clang/MSVC)" OFF)
 option(SENTINEL_SANITIZE_UNDEFINED "Enable UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 
@@ -28,6 +29,8 @@ if(WIN32)
   # Windows 10+ target: WinHTTP automatic proxy selection and cpp-httplib's
   # CreateFile2 usage require the Windows 10 API level.
   add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
+  # Resource compiler for the desktop shell icon and application manifest.
+  enable_language(RC)
 endif()
 
 # ---------------------------------------------------------------------------

@@ -89,6 +89,11 @@ core::Result<CliOptions> parse_cli(const std::vector<std::string>& args) {
       other_option = true;
       continue;
     }
+    if (arg == "--kiosk") {
+      options.kiosk = true;
+      other_option = true;
+      continue;
+    }
     if (arg.empty() || arg[0] != '-') {
       return usage_error("unexpected positional argument '" + arg + "'");
     }
@@ -104,7 +109,7 @@ core::Result<CliOptions> parse_cli(const std::vector<std::string>& args) {
 
     const bool takes_value = name == "--config" || name == "--data-dir" || name == "--port" ||
                              name == "--bind" || name == "--validate-config" ||
-                             name == "--simulate-video";
+                             name == "--simulate-video" || name == "--attach";
     if (!takes_value) {
       return usage_error("unknown option '" + std::string(name) + "'");
     }
@@ -127,9 +132,11 @@ core::Result<CliOptions> parse_cli(const std::vector<std::string>& args) {
 
     if (name == "--config") {
       options.config_path = value;
+      options.config_explicit = true;
       other_option = true;
     } else if (name == "--data-dir") {
       options.data_dir = value;
+      options.data_explicit = true;
       other_option = true;
     } else if (name == "--port") {
       if (!parse_port(value, options.port)) {
@@ -141,6 +148,16 @@ core::Result<CliOptions> parse_cli(const std::vector<std::string>& args) {
         return usage_error("invalid value '" + value + "' for --bind; expected an address or hostname");
       }
       options.bind_address = value;
+      other_option = true;
+    } else if (name == "--attach") {
+      const bool has_http = value.rfind("http://", 0) == 0 && value.size() > 7;
+      const bool has_https = value.rfind("https://", 0) == 0 && value.size() > 8;
+      if ((!has_http && !has_https) ||
+          value.find_first_of(" \t\r\n") != std::string::npos) {
+        return usage_error("invalid value '" + value +
+                           "' for --attach; expected an http:// or https:// URL");
+      }
+      options.attach_url = value;
       other_option = true;
     } else if (name == "--validate-config") {
       options.config_to_validate = value;
@@ -201,6 +218,10 @@ std::string_view usage_text() noexcept {
          "  --diagnostics              Produce a redacted diagnostics bundle\n"
          "  --version                  Print version information and exit\n"
          "  -h, --help                 Show this help and exit\n"
+         "\n"
+         "Desktop shell options (safe-sentinel-desktop):\n"
+         "  --attach <url>             Attach to an existing Safe Sentinel server (http:// or https://)\n"
+         "  --kiosk                    Start in fullscreen kiosk mode (F11 toggles, Esc exits)\n"
          "\n"
          "Exit codes:\n"
          "  0  success (or valid configuration, including warnings)\n"
