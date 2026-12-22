@@ -27,6 +27,14 @@ namespace sentinel::api {
 class PreviewHub;
 }
 
+namespace sentinel::baseline {
+class BaselineService;
+}
+
+namespace sentinel::verify {
+class VerificationService;
+}
+
 namespace sentinel::app {
 
 struct CameraRunnerOptions {
@@ -54,6 +62,11 @@ struct CameraRunnerOptions {
   // Phase 5: latest annotated preview JPEG cache (only rendered while a
   // viewer has requested the camera preview recently).
   api::PreviewHub* preview_hub = nullptr;
+  // Phase 6: statistical baseline service receiving finalized window
+  // observations and returning R8/score evaluations.
+  baseline::BaselineService* baseline_service = nullptr;
+  // Phase 6: optional VLM verification service (modes off/async/gated).
+  verify::VerificationService* verification_service = nullptr;
 };
 
 struct ResolvedCameraSource {

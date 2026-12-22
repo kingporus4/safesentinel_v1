@@ -123,6 +123,18 @@ are exported or fetched and verified against `models/manifest.json`.
   clip encoder chain is `libopenh264` (OpenH264, BSD-2-Clause) -> `mpeg4` ->
   `mjpeg` (see `docs/adr/ADR-002-clip-codec-licensing.md`).
 
+## Phase 6 optional VLM verification hook
+
+No VLM model, weights or client SDK are bundled or linked. The optional
+`verification` feature calls an operator-configured OpenAI-compatible/local HTTP
+endpoint using the platform HTTP client (WinHTTP on Windows / libcurl on Linux)
+and sends only the event snapshot JPEG (base64 data URL), rule name and prompt
+template. It is disabled by default (`verification.mode: "off"`). Operators are
+responsible for the provider's terms and for reviewing what image data leaves
+the site when enabling `async` or `gated` mode; endpoint URLs and API keys are
+never returned by the API and the API key is resolved from an environment
+variable or the encrypted secret store.
+
 ## Planned runtime components (later phases; not linked yet)
 
 | Component | License | Obligation / notes |

@@ -159,6 +159,27 @@ target_compile_definitions(app_simulate_video_test PRIVATE
   SENTINEL_MEDIA_CHILD_EXE="$<TARGET_FILE:sentinel-media-child>"
 )
 add_dependencies(app_simulate_video_test sentinel-media-child)
+sentinel_add_unit_test(baseline_math_test
+  SOURCES unit/baseline/baseline_math_test.cpp
+  LIBRARIES sentinel::baseline
+)
+sentinel_add_unit_test(baseline_config_test
+  SOURCES unit/baseline/baseline_config_test.cpp
+  LIBRARIES sentinel::baseline
+)
+sentinel_add_unit_test(baseline_repo_test
+  SOURCES unit/baseline/baseline_repo_test.cpp
+  LIBRARIES sentinel::baseline
+)
+sentinel_add_unit_test(baseline_aggregator_test
+  SOURCES unit/baseline/baseline_aggregator_test.cpp
+  LIBRARIES sentinel::baseline
+)
+sentinel_add_unit_test(baseline_service_test
+  SOURCES unit/baseline/baseline_service_test.cpp
+  LIBRARIES sentinel::baseline
+)
+
 sentinel_add_unit_test(contracts_interface_headers_test
   SOURCES unit/contracts/interface_headers_test.cpp
   LIBRARIES sentinel::core
@@ -311,6 +332,26 @@ sentinel_add_unit_test(rules_evaluators_test
 sentinel_add_unit_test(rules_rule_engine_test
   SOURCES unit/rules/rule_engine_test.cpp
   LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(rules_rule_baseline_test
+  SOURCES unit/rules/rule_baseline_test.cpp
+  LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(rules_metric_world_test
+  SOURCES unit/rules/metric_world_test.cpp
+  LIBRARIES sentinel::rules
+)
+sentinel_add_unit_test(verify_config_test
+  SOURCES unit/verify/verification_config_test.cpp
+  LIBRARIES sentinel::verify
+)
+sentinel_add_unit_test(verify_http_verifier_test
+  SOURCES unit/verify/http_verifier_test.cpp
+  LIBRARIES sentinel::verify
+)
+sentinel_add_unit_test(verify_service_test
+  SOURCES unit/verify/verification_service_test.cpp
+  LIBRARIES sentinel::verify
 )
 
 # Test-only helper executable standing in for the media child in supervisor tests.

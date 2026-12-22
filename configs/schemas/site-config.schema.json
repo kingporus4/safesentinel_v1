@@ -20,6 +20,7 @@
       "items": { "$ref": "#/definitions/schedule" }
     },
     "alert_channels": { "$ref": "#/definitions/alert_channels" },
+    "verification": { "$ref": "#/definitions/verification" },
     "retention": { "$ref": "#/definitions/retention" }
   },
   "definitions": {
@@ -844,6 +845,25 @@
         "timeout_seconds": { "type": "number", "minimum": 1, "maximum": 300 },
         "template": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "max_attempts": { "type": "integer", "minimum": 1, "maximum": 20 }
+      }
+    },
+
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["off", "async", "gated"] },
+        "endpoint_url_env": { "$ref": "#/definitions/env_var_name" },
+        "endpoint_url": { "$ref": "#/definitions/http_url" },
+        "api_key_env": { "$ref": "#/definitions/env_var_name" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "prompt_template": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "timeout_seconds": { "type": "number", "minimum": 0.5, "maximum": 30 },
+        "max_wait_ms": { "type": "integer", "minimum": 100, "maximum": 30000 },
+        "max_per_camera_per_minute": { "type": "integer", "minimum": 0, "maximum": 600 },
+        "max_per_day": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "min_severity": { "$ref": "#/definitions/severity" }
       }
     },
 

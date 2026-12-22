@@ -78,6 +78,9 @@ class EventRepo {
   Status clear_evidence_paths(std::string_view id, bool clear_snapshot, bool clear_clip,
                               std::string_view updated_at_utc) const;
   Status set_notified(std::string_view id, bool notified, std::string_view updated_at_utc) const;
+  // Stores the optional VLM verification result JSON (Phase 6).
+  Status set_verification(std::string_view id, std::string_view verification_json,
+                          std::string_view updated_at_utc) const;
 
   // Startup recovery (Section 10.3). Returns the number of affected rows.
   // close_active_events: active -> closed with closed_at_utc = previous

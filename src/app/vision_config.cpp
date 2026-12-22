@@ -332,6 +332,20 @@ core::Result<VisionPipelineConfig> parse_vision_pipeline_config(
     return rule_set.error();
   }
   config.rule_set = std::move(rule_set.value());
+
+  std::vector<std::string> model_classes;
+  model_classes.reserve(spec.adapter_settings.class_map.size());
+  for (const auto& [class_id, class_name] : spec.adapter_settings.class_map) {
+    (void)class_id;
+    model_classes.push_back(class_name);
+  }
+  core::Result<sentinel::baseline::BaselineCameraConfig> baseline_config =
+      sentinel::baseline::build_baseline_camera_config(document, config.camera_id,
+                                                       config.rule_set, model_classes);
+  if (!baseline_config) {
+    return baseline_config.error();
+  }
+  config.baseline = std::move(baseline_config.value());
   return config;
 }
 

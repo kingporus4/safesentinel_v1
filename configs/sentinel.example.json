@@ -210,6 +210,9 @@
       "max_attempts": 8
     }
   },
+  "verification": {
+    "mode": "off"
+  },
   "retention": {
     "events_days": 365,
     "audit_days": 365,

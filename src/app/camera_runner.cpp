@@ -16,6 +16,7 @@
 #include "media/frame_sampler.hpp"
 #include "media/frame_source.hpp"
 #include "rules/rule_engine.hpp"
+#include "verify/verification_service.hpp"
 
 namespace sentinel::app {
 namespace {
@@ -188,7 +189,8 @@ void CameraRunner::run() {
       // Phase 3 analysis loop: sampled frames -> privacy masks -> motion gate
       // -> async InferenceService -> tracker -> rule engine -> events.
       std::shared_ptr<const VisionPipelineConfig> active_config = options_.pipeline_config;
-      auto pipeline = std::make_unique<CameraPipeline>(active_config, metrics_);
+      auto pipeline = std::make_unique<CameraPipeline>(active_config, metrics_,
+                                                       options_.baseline_service);
       auto sampler = std::make_unique<media::FrameSampler>(active_config->analysis_fps,
                                                            active_config->evidence_fps);
       vision::InferenceService* active_inference = options_.inference_service;
@@ -327,7 +329,26 @@ void CameraRunner::run() {
           }
           if (options_.alert_dispatcher != nullptr) {
             if (event.kind == rules::RuleEventKind::confirmed) {
-              options_.alert_dispatcher->on_event_confirmed(event.event_id);
+              bool claimed_by_verification = false;
+              if (options_.verification_service != nullptr) {
+                const std::string severity_text(rules::to_string(event.severity));
+                if (options_.verification_service->enabled_for(severity_text)) {
+                  std::string snapshot_path;
+                  if (options_.event_repo != nullptr) {
+                    const auto stored = options_.event_repo->get(event.event_id);
+                    if (stored && stored.value().has_value() &&
+                        stored.value()->snapshot_path.has_value()) {
+                      snapshot_path = *stored.value()->snapshot_path;
+                    }
+                  }
+                  claimed_by_verification = options_.verification_service->submit(
+                      event.event_id, config_.id, event.rule_name, severity_text,
+                      snapshot_path);
+                }
+              }
+              if (!claimed_by_verification) {
+                options_.alert_dispatcher->on_event_confirmed(event.event_id);
+              }
             } else if (event.kind == rules::RuleEventKind::closed) {
               options_.alert_dispatcher->on_event_closed(event.event_id);
             }
@@ -350,7 +371,8 @@ void CameraRunner::run() {
           if (pending.has_value()) {
             if (pending->pipeline_config) {
               active_config = pending->pipeline_config;
-              pipeline = std::make_unique<CameraPipeline>(active_config, metrics_);
+              pipeline = std::make_unique<CameraPipeline>(active_config, metrics_,
+                                                          options_.baseline_service);
               sampler = std::make_unique<media::FrameSampler>(active_config->analysis_fps,
                                                               active_config->evidence_fps);
               inference_in_flight = false;

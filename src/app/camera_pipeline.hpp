@@ -7,11 +7,16 @@
 #include <opencv2/core/mat.hpp>
 
 #include "app/vision_config.hpp"
+#include "baseline/baseline_aggregator.hpp"
 #include "core/metrics.hpp"
 #include "rules/rule_engine.hpp"
 #include "track/tracker.hpp"
 #include "vision/motion_gate.hpp"
 #include "vision/privacy_mask.hpp"
+
+namespace sentinel::baseline {
+class BaselineService;
+}
 
 namespace sentinel::app {
 
@@ -30,7 +35,8 @@ struct PipelineStats {
 class CameraPipeline {
  public:
   explicit CameraPipeline(std::shared_ptr<const VisionPipelineConfig> config,
-                          core::MetricsRegistry* metrics = nullptr);
+                          core::MetricsRegistry* metrics = nullptr,
+                          baseline::BaselineService* baseline_service = nullptr);
 
   struct PreparedFrame {
     vision::GateDecision decision;
@@ -66,6 +72,9 @@ class CameraPipeline {
   std::unique_ptr<vision::MotionGate> gate_;
   std::unique_ptr<track::Tracker> tracker_;
   std::unique_ptr<rules::RuleEngine> rule_engine_;
+  baseline::BaselineService* baseline_service_ = nullptr;
+  std::unique_ptr<baseline::BaselineAggregator> baseline_aggregator_;
+  std::vector<rules::BaselineEvaluation> latest_baselines_;
   PipelineStats stats_;
 };
 

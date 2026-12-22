@@ -779,6 +779,35 @@ TEST(ConfigTest, SchemaAcceptsReservedRuleTypes) {
   }
 }
 
+TEST(ConfigTest, SchemaValidatesOptionalVerificationSection) {
+  {
+    json document = valid_config();
+    document["verification"] = parse_literal(
+        R"({"mode":"async","endpoint_url_env":"VLM_URL","max_per_day":10})");
+    expect_valid(document);
+  }
+  {
+    json document = valid_config();
+    document["verification"] = parse_literal(R"({"mode":"off"})");
+    expect_valid(document);
+  }
+  {
+    json document = valid_config();
+    document["verification"] = parse_literal(R"({"mode":"always"})");
+    expect_schema_rejects(document, "/verification/mode");
+  }
+  {
+    json document = valid_config();
+    document["verification"] = parse_literal(R"({"mode":"async","max_per_day":-1})");
+    expect_schema_rejects(document, "/verification/max_per_day");
+  }
+  {
+    json document = valid_config();
+    document["verification"] = parse_literal(R"({"mode":"async","endpoint_url":"ftp://x"})");
+    expect_schema_rejects(document, "/verification/endpoint_url");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Schema validation: schedules, channels, retention
 // ---------------------------------------------------------------------------
@@ -1232,6 +1261,14 @@ TEST(ConfigTest, SemanticDirectionsAndHomography) {
       "world_points": [[0,0],[10,0],[10,10],[0,10]]
     })");
     expect_valid(document);
+  }
+  {
+    json document = valid_config();
+    document["cameras"][0]["homography"] = parse_literal(R"({
+      "image_points": [[0.1,0.1],[0.2,0.2],[0.3,0.3],[0.4,0.4]],
+      "world_points": [[0,0],[10,0],[10,10],[0,10]]
+    })");
+    expect_error(document, "/cameras/0/homography", "invalid_homography");
   }
 }
 

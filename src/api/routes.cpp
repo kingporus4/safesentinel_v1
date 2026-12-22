@@ -28,6 +28,7 @@
 #include "api/guard_presenter.hpp"
 #include "api/preview_hub.hpp"
 #include "api/zip_archive.hpp"
+#include "baseline/baseline_service.hpp"
 #include "core/config.hpp"
 #include "core/logging.hpp"
 #include "core/metrics.hpp"
@@ -42,6 +43,7 @@
 #include "store/health_repo.hpp"
 #include "store/sqlite.hpp"
 #include "store/system_event_repo.hpp"
+#include "verify/verification_service.hpp"
 
 namespace sentinel::api {
 namespace {
@@ -579,6 +581,17 @@ json system_health_json(ApiContext& ctx) {
   }
   alerts["outbox_pending"] = pending;
   components["alerts"] = std::move(alerts);
+
+  json verification{{"mode", "off"}, {"available", false}};
+  if (ctx.verification_service != nullptr) {
+    const verify::VerificationConfig config = ctx.verification_service->config();
+    verification["mode"] = std::string(verify::to_string(config.mode));
+    verification["available"] = ctx.verification_service->available();
+    verification["min_severity"] = config.min_severity;
+    verification["max_per_camera_per_minute"] = config.max_per_camera_per_minute;
+    verification["max_per_day"] = config.max_per_day;
+  }
+  components["verification"] = std::move(verification);
   health["components"] = std::move(components);
   if (ctx.metrics != nullptr) {
     health["metrics"] = json::parse(ctx.metrics->snapshot_json().dump());
@@ -1882,24 +1895,79 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
               });
 
   // -------------------------------------------------------------------------
-  // Baseline (view/reset placeholders until the Phase 6 statistical layer)
+  // Baseline coverage / reset (Phase 6, Section 6.9 / 18.2)
   // -------------------------------------------------------------------------
   server.Get("/api/baseline/coverage", [&ctx](const httplib::Request& req,
                                               httplib::Response& res) {
     if (!require_auth(req, res, ctx, Role::viewer, /*check_csrf=*/false)) {
       return;
     }
-    const json document = ctx.config != nullptr ? ctx.config->effective_document() : json::object();
-    bool enabled = true;
-    if (document.contains("runtime") && document.at("runtime").is_object()) {
-      const auto& runtime = document.at("runtime");
-      if (runtime.contains("baseline") && runtime.at("baseline").is_object()) {
-        enabled = runtime.at("baseline").value("enabled", true);
+    if (ctx.baseline_service == nullptr) {
+      const json document =
+          ctx.config != nullptr ? ctx.config->effective_document() : json::object();
+      bool enabled = true;
+      if (document.contains("runtime") && document.at("runtime").is_object()) {
+        const auto& runtime = document.at("runtime");
+        if (runtime.contains("baseline") && runtime.at("baseline").is_object()) {
+          enabled = runtime.at("baseline").value("enabled", true);
+        }
       }
+      set_json(res, 200,
+               json{{"enabled", enabled},
+                    {"coverage", json::array()},
+                    {"coverage_ratio", 0.0},
+                    {"coverage_percent", 0.0},
+                    {"summary", json{{"entries", 0}, {"warmed", 0}, {"warming_up", 0},
+                                     {"disabled", 0}}},
+                    {"note", "Baseline service is not available."}});
+      return;
     }
-    set_json(res, 200, json{{"enabled", enabled},
-                            {"coverage", json::array()},
-                            {"note", "Baseline learning is introduced in Phase 6."}});
+    const baseline::BaselineCoverageReport report = ctx.baseline_service->coverage();
+    json entries = json::array();
+    int warmed_entries = 0;
+    int warming_entries = 0;
+    int disabled_entries = 0;
+    for (const baseline::BaselineCoverageEntry& entry : report.entries) {
+      json item{{"camera_id", entry.camera_id},
+                {"zone_id", entry.zone_id},
+                {"zone_name", entry.zone_name},
+                {"class_name", entry.class_name},
+                {"zone_hash", entry.zone_hash},
+                {"state", entry.state},
+                {"warmup_day", entry.warmup_day},
+                {"warmup_days", entry.warmup_days},
+                {"samples", entry.samples},
+                {"min_samples", entry.min_samples},
+                {"buckets_expected", entry.buckets_expected},
+                {"buckets", entry.buckets},
+                {"buckets_warmed", entry.buckets_warmed},
+                {"coverage", entry.coverage},
+                {"first_seen_utc", entry.first_seen_utc.has_value()
+                                       ? json(*entry.first_seen_utc)
+                                       : json(nullptr)},
+                {"last_updated_utc", entry.last_updated_utc.has_value()
+                                         ? json(*entry.last_updated_utc)
+                                         : json(nullptr)}};
+      if (entry.state == "warmed") {
+        ++warmed_entries;
+      } else if (entry.state == "disabled") {
+        ++disabled_entries;
+      } else {
+        ++warming_entries;
+      }
+      entries.push_back(std::move(item));
+    }
+    set_json(res, 200,
+             json{{"enabled", report.enabled},
+                  {"warmup_days", report.warmup_days},
+                  {"min_samples_per_bucket", report.min_samples_per_bucket},
+                  {"coverage", std::move(entries)},
+                  {"coverage_ratio", report.coverage},
+                  {"coverage_percent", report.coverage * 100.0},
+                  {"summary", json{{"entries", report.entries.size()},
+                                   {"warmed", warmed_entries},
+                                   {"warming_up", warming_entries},
+                                   {"disabled", disabled_entries}}}});
   });
 
   server.Post("/api/baseline/reset", [&ctx](const httplib::Request& req,
@@ -1909,18 +1977,75 @@ void register_routes(httplib::Server& server, ApiContext& ctx) {
       return;
     }
     std::string scope = "all";
+    std::string camera_id;
+    std::string zone_id;
     if (!req.body.empty()) {
       json body;
       if (!parse_json_object(req, res, body)) {
         return;
       }
-      scope = body.value("scope", std::string("all"));
+      if (body.contains("scope")) {
+        if (!body.at("scope").is_string()) {
+          set_error(res, 422, "validation_error", "scope must be a string");
+          return;
+        }
+        scope = body.at("scope").get<std::string>();
+      }
+      if (body.contains("camera_id")) {
+        if (!body.at("camera_id").is_string()) {
+          set_error(res, 422, "validation_error", "camera_id must be a string");
+          return;
+        }
+        camera_id = body.at("camera_id").get<std::string>();
+      }
+      if (body.contains("zone_id")) {
+        if (!body.at("zone_id").is_string()) {
+          set_error(res, 422, "validation_error", "zone_id must be a string");
+          return;
+        }
+        zone_id = body.at("zone_id").get<std::string>();
+      }
     }
-    audit_action(ctx, context->user.username, "baseline.reset", json{{"scope", scope}}, req);
-    set_json(res, 200, json{{"ok", true},
-                            {"scope", scope},
-                            {"note", "Baseline data reset will take effect once the baseline "
-                                     "layer is enabled in Phase 6."}});
+    if (scope != "all" && scope != "camera" && scope != "zone") {
+      set_error(res, 422, "validation_error", "scope must be 'all', 'camera' or 'zone'");
+      return;
+    }
+    if (scope == "camera" && camera_id.empty()) {
+      set_error(res, 422, "validation_error", "camera_id is required for scope 'camera'");
+      return;
+    }
+    if (scope == "zone" && zone_id.empty()) {
+      set_error(res, 422, "validation_error", "zone_id is required for scope 'zone'");
+      return;
+    }
+    if (ctx.baseline_service == nullptr) {
+      set_error(res, 503, "service_unavailable", "baseline service is not available");
+      return;
+    }
+    const auto reset = ctx.baseline_service->reset(scope, camera_id, zone_id);
+    if (!reset) {
+      set_status_error(res, reset.error());
+      return;
+    }
+    const json counts{{"stats_rows", reset.value().stats_rows},
+                      {"window_rows", reset.value().window_rows},
+                      {"meta_rows", reset.value().meta_rows}};
+    json audit_detail{{"scope", scope}, {"reset", counts}};
+    if (!camera_id.empty()) {
+      audit_detail["camera_id"] = camera_id;
+    }
+    if (!zone_id.empty()) {
+      audit_detail["zone_id"] = zone_id;
+    }
+    audit_action(ctx, context->user.username, "baseline.reset", audit_detail, req);
+    json response{{"ok", true}, {"scope", scope}, {"reset", counts}};
+    if (!camera_id.empty()) {
+      response["camera_id"] = camera_id;
+    }
+    if (!zone_id.empty()) {
+      response["zone_id"] = zone_id;
+    }
+    set_json(res, 200, response);
   });
 
   // -------------------------------------------------------------------------

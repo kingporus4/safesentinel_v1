@@ -215,6 +215,8 @@ Manual browser smoke (recommended before G5 sign-off):
    Checked/Authorized actions persisting and removing the card, and the
    handover summary copy/print.
 
-Known limitations: baseline views/reset are placeholders (Phase 6), no
-built-in TLS listener, `--diagnostics` CLI still exits `3`, and automated
-browser tests (Playwright) are not part of this phase.
+Known limitations: baseline views/reset were placeholders in Phase 5 and are
+now implemented by the Phase 6 baseline layer (see
+`docs/phase6-baseline-and-verification.md`); no built-in TLS listener,
+`--diagnostics` CLI still exits `3`, and automated browser tests (Playwright)
+are not part of this phase.

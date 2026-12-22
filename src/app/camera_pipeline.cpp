@@ -2,11 +2,16 @@
 
 #include <utility>
 
+#include "baseline/baseline_service.hpp"
+
 namespace sentinel::app {
 
 CameraPipeline::CameraPipeline(std::shared_ptr<const VisionPipelineConfig> config,
-                               core::MetricsRegistry* metrics)
-    : config_(std::move(config)), metrics_(metrics) {
+                               core::MetricsRegistry* metrics,
+                               baseline::BaselineService* baseline_service)
+    : config_(std::move(config)),
+      metrics_(metrics),
+      baseline_service_(baseline_service) {
   const VisionPipelineConfig& cfg = *config_;
   gate_ =
       std::make_unique<vision::MotionGate>(cfg.motion_gate, cfg.zone_polygons);
@@ -18,6 +23,9 @@ CameraPipeline::CameraPipeline(std::shared_ptr<const VisionPipelineConfig> confi
   rule_engine_ = std::make_unique<rules::RuleEngine>(
       std::move(engine_options), cfg.rule_set.rules, cfg.rule_set.zones,
       cfg.rule_set.schedules, cfg.rule_set.homography);
+  if (baseline_service_ != nullptr && cfg.baseline.config.enabled) {
+    baseline_aggregator_ = std::make_unique<baseline::BaselineAggregator>(cfg.baseline);
+  }
 }
 
 CameraPipeline::PreparedFrame CameraPipeline::prepare(const cv::Mat& bgr,
@@ -56,6 +64,20 @@ std::vector<rules::RuleEvent> CameraPipeline::evaluate_rules(std::int64_t timeli
   input.now_mono_ms = timeline_ms;
   input.now_utc_ms = wall_utc_ms;
   input.tracks = tracker_->tracks();
+  bool boundary = false;
+  if (baseline_aggregator_ != nullptr && baseline_service_ != nullptr) {
+    const std::vector<baseline::BaselineWindowObservation> observations =
+        baseline_aggregator_->update(input.tracks, wall_utc_ms);
+    if (!observations.empty()) {
+      latest_baselines_ =
+          baseline_service_->commit_windows(observations, wall_utc_ms);
+      boundary = true;
+    }
+  }
+  for (rules::BaselineEvaluation& evaluation : latest_baselines_) {
+    evaluation.at_boundary = boundary;
+  }
+  input.baselines = latest_baselines_;
   std::vector<rules::RuleEvent> events = rule_engine_->process(input);
   if (metrics_ != nullptr) {
     const core::MetricLabels labels{{"camera_id", config_->camera_id}};

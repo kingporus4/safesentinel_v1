@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "baseline/baseline_config.hpp"
 #include "core/result.hpp"
 #include "geom/polygon.hpp"
 #include "rules/rule_config.hpp"
@@ -37,6 +38,7 @@ struct VisionPipelineConfig {
   sentinel::vision::MotionGateOptions motion_gate;
   sentinel::track::TrackerOptions tracker;
   sentinel::rules::CameraRuleSet rule_set;  // rules, schedules, zones, homography
+  sentinel::baseline::BaselineCameraConfig baseline;  // Phase 6 statistical baseline
   std::function<std::string()> event_id_factory;  // empty = core::new_event_id()
 };
 

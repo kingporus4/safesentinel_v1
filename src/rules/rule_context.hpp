@@ -15,15 +15,21 @@ namespace sentinel::rules {
 // (Section 6.9 / 8.6 R8; baseline layer lands in Phase 6).
 struct BaselineEvaluation {
   std::string zone_id;
-  std::string metric;  // count | dwell | speed
+  std::string class_name;  // bucket class; R8 filters by rule target_classes
+  std::string metric;      // count | dwell | speed
   double observed = 0.0;
   double mean = 0.0;
-  double sigma = 0.0;
+  double sigma = 0.0;      // effective sigma after the robust floor
   double z = 0.0;
   std::uint64_t samples = 0;
   bool warmed_up = false;
   double min_absolute_delta = 0.0;
-  double s_b = 0.0;  // mapped baseline sub-score [0,1]
+  double s_b = 0.0;        // mapped baseline sub-score [0,1]
+  // True only for the frame where a tumbling window finalized. Cached
+  // evaluations replayed on subsequent frames carry false so R8 persistence
+  // is evaluated per bucket boundary while deterministic rules can still use
+  // the latest baseline sub-score.
+  bool at_boundary = true;
 };
 
 // Evaluation input assembled by RuleEngine per analyzed frame and per

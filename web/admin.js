@@ -12,6 +12,7 @@
     { id: 'cameras', title: 'Cameras', min: 'viewer', group: 'Monitor', render: renderCamerasMonitor },
     { id: 'preview', title: 'Live Preview', min: 'viewer', group: 'Monitor', render: renderPreview },
     { id: 'events', title: 'Events', min: 'viewer', group: 'Monitor', render: renderEvents },
+    { id: 'baseline', title: 'Baseline', min: 'viewer', group: 'Monitor', render: renderBaseline },
     { id: 'zones', title: 'Zones, Masks & Rules', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderZonesPage(el); } },
     { id: 'config-cameras', title: 'Cameras & Streams', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderConfigCameras(el); } },
     { id: 'schedules', title: 'Schedules', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderSchedulesPage(el); } },
@@ -443,14 +444,21 @@
     var camerasData = null;
     var outbox = null;
     var eventsData = null;
+    var baseline = null;
     var results = await Promise.all([
       api('GET', '/api/system/health').catch(function () { return null; }),
       api('GET', '/api/events/stats?days=7').catch(function () { return null; }),
       api('GET', '/api/cameras').catch(function () { return null; }),
       can('admin') ? api('GET', '/api/alerts/outbox?limit=5').catch(function () { return null; }) : Promise.resolve(null),
-      api('GET', '/api/events?limit=8').catch(function () { return null; })
+      api('GET', '/api/events?limit=8').catch(function () { return null; }),
+      api('GET', '/api/baseline/coverage').catch(function () { return null; })
     ]);
-    health = results[0]; stats = results[1]; camerasData = results[2]; outbox = results[3]; eventsData = results[4];
+    health = results[0]; stats = results[1]; camerasData = results[2]; outbox = results[3]; eventsData = results[4]; baseline = results[5];
+    var baselineSummary = baseline && baseline.summary ? baseline.summary : null;
+    var baselineText = baseline
+      ? Number(baseline.coverage_percent || 0).toFixed(1) + '%' +
+        (baselineSummary ? ' — ' + (baselineSummary.warmed || 0) + ' warmed, ' + (baselineSummary.warming_up || 0) + ' warming up' : '')
+      : '—';
     var cameras = camerasData && camerasData.cameras ? camerasData.cameras : [];
     var online = cameras.filter(function (c) { return c.enabled && c.health && c.health.state === 'streaming'; }).length;
     var enabled = cameras.filter(function (c) { return c.enabled; }).length;
@@ -463,6 +471,7 @@
       '<div class="card stat-card"><span class="stat-value">' + (stats ? stats.unreviewed : '—') + '</span><span class="stat-label">Unreviewed events</span></div>' +
       '<div class="card stat-card"><span class="stat-value">' + (stats ? stats.total : '—') + '</span><span class="stat-label">Events stored</span></div>' +
       '<div class="card stat-card"><span class="stat-value">' + (outbox ? outbox.pending : (health ? health.components.alerts.outbox_pending : '—')) + '</span><span class="stat-label">Alerts pending in outbox</span></div>' +
+      '<div class="card stat-card"><span class="stat-value">' + (baseline ? Number(baseline.coverage_percent || 0).toFixed(1) + '%' : '—') + '</span><span class="stat-label">Baseline coverage' + (baseline && !baseline.enabled ? ' (off)' : '') + '</span></div>' +
       '</div>';
 
     html += '<div class="grid two">' +
@@ -482,6 +491,7 @@
         '<dt>Database</dt><dd>' + (comp.database && comp.database.ok ? 'ok' : 'problem') + '</dd>' +
         '<dt>Config version</dt><dd>' + esc(comp.config ? comp.config.version : '') + '</dd>' +
         '<dt>Evidence codecs</dt><dd>' + esc((comp.evidence && comp.evidence.codec_chain || []).join(' → ') || '—') + '</dd>' +
+        '<dt>Baseline</dt><dd>' + esc(baselineText) + '</dd>' +
         '<dt>Disk usage</dt><dd>' + (comp.evidence && comp.evidence.disk_usage_ratio !== undefined ? Math.round(comp.evidence.disk_usage_ratio * 100) + '%' : '—') + '</dd>' +
         '<dt>Uptime</dt><dd>' + esc(Math.round(health.uptime_s || 0)) + ' s</dd>' +
         '</dl>';
@@ -657,6 +667,128 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Baseline page (coverage, warm-up progress, reset)
+  // ---------------------------------------------------------------------------
+  async function renderBaseline(container) {
+    var results = await Promise.all([
+      api('GET', '/api/baseline/coverage').catch(function (err) { return { error: err.message }; }),
+      api('GET', '/api/events?limit=100&status=all').catch(function () { return { events: [] }; })
+    ]);
+    var data = results[0] || {};
+    var eventsData = results[1] || {};
+    if (data.error) {
+      container.innerHTML = '<div class="card"><div class="form-error">' + esc(data.error) + '</div></div>';
+      return;
+    }
+    var entries = data.coverage || [];
+    var summary = data.summary || {};
+    var isAdmin = can('admin');
+    var html = '<div class="grid stats">' +
+      '<div class="card stat-card"><span class="stat-value">' + (data.enabled ? 'On' : 'Off') + '</span><span class="stat-label">Baseline learning</span></div>' +
+      '<div class="card stat-card"><span class="stat-value">' + Number(data.coverage_percent || 0).toFixed(1) + '%</span><span class="stat-label">Coverage (hour-of-week buckets)</span></div>' +
+      '<div class="card stat-card"><span class="stat-value">' + esc(summary.warmed || 0) + ' / ' + esc(summary.entries || 0) + '</span><span class="stat-label">Profiles warmed</span></div>' +
+      '<div class="card stat-card"><span class="stat-value">' + esc(summary.warming_up || 0) + '</span><span class="stat-label">Profiles warming up</span></div>' +
+      '</div>';
+
+    html += '<div class="card"><div class="row"><h2>Baseline coverage</h2><div class="btn-row">' +
+      (isAdmin ? '<button type="button" class="btn small danger" id="bl-reset-all">Reset all baseline data</button>' : '') +
+      '</div></div>' +
+      '<p class="muted small">Normal traffic is learned per camera, zone, class and local hour of week. Profiles stay silent while warming up (' +
+      esc(data.warmup_days) + ' days and at least ' + esc(data.min_samples_per_bucket) + ' samples per bucket). Baseline learning is configured under ' +
+      '<span class="mono">runtime.baseline</span> in <a href="#raw" data-goto="raw">Advanced JSON</a>; individual zones can opt out with ' +
+      '<span class="mono">baseline.enabled</span>.</p>' +
+      '<div class="table-wrap"><table><thead><tr><th>Camera</th><th>Zone</th><th>Class</th><th>State</th><th>Warm-up</th><th>Samples</th><th>Warmed buckets</th><th>Coverage</th><th>Last updated</th>' +
+      (isAdmin ? '<th></th>' : '') + '</tr></thead><tbody>';
+    entries.forEach(function (entry) {
+      var stateClass = entry.state === 'warmed' ? 'good' : (entry.state === 'disabled' ? '' : 'warn');
+      var warm = entry.state === 'disabled'
+        ? '—'
+        : (entry.state === 'warmed' ? 'complete' : ('day ' + esc(entry.warmup_day) + ' / ' + esc(entry.warmup_days)));
+      var pct = (Number(entry.coverage || 0) * 100).toFixed(1) + '%';
+      html += '<tr>' +
+        '<td>' + esc(entry.camera_id) + '</td>' +
+        '<td>' + esc(entry.zone_name || entry.zone_id) + ' <span class="muted small mono">' + esc(entry.zone_id) + '</span></td>' +
+        '<td>' + esc(entry.class_name) + '</td>' +
+        '<td><span class="badge ' + stateClass + '">' + esc(entry.state) + '</span></td>' +
+        '<td>' + warm + '</td>' +
+        '<td>' + esc(entry.samples) + ' <span class="muted small">/ min ' + esc(entry.min_samples) + '</span></td>' +
+        '<td>' + esc(entry.buckets_warmed) + ' / ' + esc(entry.buckets_expected) + ' <span class="muted small">(' + esc(entry.buckets) + ' with data)</span></td>' +
+        '<td>' + esc(pct) + '</td>' +
+        '<td class="small">' + esc(entry.last_updated_utc ? fmtTime(entry.last_updated_utc) : '—') + '</td>' +
+        (isAdmin ? '<td class="nowrap"><button type="button" class="btn small ghost" data-bl-reset-zone="' + esc(entry.camera_id) + '|' + esc(entry.zone_id) + '">Reset zone</button></td>' : '') +
+        '</tr>';
+    });
+    if (entries.length === 0) {
+      html += '<tr><td colspan="' + (isAdmin ? 10 : 9) + '" class="empty">No baseline profiles configured.</td></tr>';
+    }
+    html += '</tbody></table></div></div>';
+
+    var events = eventsData.events || [];
+    var anomalies = events.filter(function (event) { return event.rule_type === 'baseline_anomaly'; });
+    html += '<div class="card"><h2>Recent baseline anomalies</h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Camera</th><th>Rule</th><th>Severity</th><th>Status</th></tr></thead><tbody>';
+    anomalies.forEach(function (event) {
+      html += '<tr class="clickable" data-bl-event="' + esc(event.event_id) + '">' +
+        '<td class="small nowrap">' + esc(fmtTime(event.started_at_utc)) + '</td>' +
+        '<td>' + esc(event.camera_name || event.camera_id) + '</td>' +
+        '<td>' + esc(event.rule_name || event.rule_id) + '</td>' +
+        '<td><span class="badge ' + esc(event.severity) + '">' + esc(event.severity) + '</span></td>' +
+        '<td>' + esc(event.operator_status || '') + '</td></tr>';
+    });
+    if (anomalies.length === 0) {
+      html += '<tr><td colspan="5" class="empty">No baseline anomalies recorded yet.</td></tr>';
+    }
+    html += '</tbody></table></div></div>';
+    container.innerHTML = html;
+
+    container.querySelectorAll('[data-bl-event]').forEach(function (row) {
+      row.addEventListener('click', function () {
+        state.events.selectedId = row.dataset.blEvent;
+        navigate('events');
+      });
+    });
+    container.querySelectorAll('[data-goto]').forEach(function (link) {
+      link.addEventListener('click', function (event) { event.preventDefault(); navigate(link.dataset.goto); });
+    });
+    var resetAll = $('bl-reset-all');
+    if (resetAll) {
+      resetAll.addEventListener('click', async function () {
+        if (!window.confirm('Reset all learned baseline data for every camera and zone? Profiles will start warming up again.')) {
+          return;
+        }
+        resetAll.disabled = true;
+        try {
+          await api('POST', '/api/baseline/reset', { scope: 'all' });
+          toast('Baseline data reset');
+          await renderBaseline(container);
+        } catch (err) {
+          toast(err.message, true);
+          resetAll.disabled = false;
+        }
+      });
+    }
+    container.querySelectorAll('[data-bl-reset-zone]').forEach(function (button) {
+      button.addEventListener('click', async function () {
+        var parts = String(button.dataset.blResetZone || '').split('|');
+        var cameraId = parts[0];
+        var zoneId = parts[1];
+        if (!cameraId || !zoneId) { return; }
+        if (!window.confirm('Reset baseline data for zone ' + zoneId + ' on camera ' + cameraId + '?')) {
+          return;
+        }
+        button.disabled = true;
+        try {
+          await api('POST', '/api/baseline/reset', { scope: 'zone', camera_id: cameraId, zone_id: zoneId });
+          toast('Zone baseline data reset');
+          await renderBaseline(container);
+        } catch (err) {
+          toast(err.message, true);
+          button.disabled = false;
+        }
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // Events page
   // ---------------------------------------------------------------------------
   async function renderEvents(container) {
@@ -715,6 +847,13 @@
       try {
         var event = await api('GET', '/api/events/' + encodeURIComponent(eventId));
         var evidence = event.evidence || {};
+        var verification = event.verification || null;
+        var verificationState = verification && verification.state ? verification.state : 'unverified';
+        var verificationBadge = '<span class="badge ' + (verificationState === 'verified' ? 'good' : (verificationState === 'rejected' ? 'bad' : '')) + '">' + esc(verificationState) + '</span>';
+        if (verification && verification.reason) {
+          verificationBadge += ' <span class="muted small">' + esc(verification.reason) +
+            (verification.confidence !== undefined && verification.confidence !== null && verification.confidence !== '' ? ' (' + Math.round(Number(verification.confidence) * 100) + '%)' : '') + '</span>';
+        }
         var html = '<h2>' + esc(event.rule_name || event.rule_id) + '</h2>';
         html += '<div class="event-detail">';
         html += '<div class="event-media">';
@@ -736,6 +875,7 @@
           '<dt>Started</dt><dd>' + esc(fmtTime(event.started_at_utc)) + ' <span class="muted small">(' + esc(event.started_at_utc) + ')</span></dd>' +
           '<dt>Closed</dt><dd>' + esc(fmtTime(event.closed_at_utc)) + '</dd>' +
           '<dt>Status</dt><dd>' + esc(event.event_state) + ' • ' + esc(event.operator_status) + (event.notified ? ' • notified' : '') + '</dd>' +
+          '<dt>AI verification</dt><dd>' + verificationBadge + '</dd>' +
           '<dt>Acknowledged</dt><dd>' + (event.acknowledged_at_utc ? esc(fmtTime(event.acknowledged_at_utc)) + ' by ' + esc(event.acknowledged_by || '') : '—') + '</dd>' +
           '<dt>Rule</dt><dd>' + esc(event.rule_id) + ' (' + esc(event.rule_type) + ')</dd>' +
           '<dt>Model</dt><dd>' + esc(event.model_id || '—') + ' • config v' + esc(event.config_version !== null && event.config_version !== undefined ? event.config_version : '—') + '</dd>' +

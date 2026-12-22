@@ -314,6 +314,29 @@ Status EventRepo::clear_evidence_paths(std::string_view id, bool clear_snapshot,
   return require_row(stmt, id);
 }
 
+Status EventRepo::set_verification(std::string_view id, std::string_view verification_json,
+                                   std::string_view updated_at_utc) const {
+  if (!db_->is_open()) {
+    return Status::error(ErrorCode::db_error, "database connection is not open", "event_repo");
+  }
+  Result<Statement> statement = db_->prepare(
+      "UPDATE events SET verification_json = ?2, updated_at_utc = ?3 WHERE id = ?1 "
+      "RETURNING id");
+  if (!statement) {
+    return Status::error(statement.error().code, statement.error().message,
+                         statement.error().context);
+  }
+  Statement& stmt = statement.value();
+  stmt.bind(1, id);
+  if (verification_json.empty()) {
+    stmt.bind_null(2);
+  } else {
+    stmt.bind(2, verification_json);
+  }
+  stmt.bind(3, updated_at_utc);
+  return require_row(stmt, id);
+}
+
 Status EventRepo::set_notified(std::string_view id, bool notified,
                                std::string_view updated_at_utc) const {
   if (!db_->is_open()) {

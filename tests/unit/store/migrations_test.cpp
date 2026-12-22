@@ -90,9 +90,11 @@ std::string event_insert_sql(const std::string& id, const std::string& severity)
 }  // namespace
 
 TEST(MigrationsTest, AppliesLockedV1SchemaFromEmptyDatabase) {
-  ASSERT_EQ(schema_migrations().size(), 1U);
+  ASSERT_EQ(schema_migrations().size(), 2U);
   EXPECT_EQ(schema_migrations().front().version, 1);
   EXPECT_EQ(schema_migrations().front().name, "initial_schema_v1");
+  EXPECT_EQ(schema_migrations().back().version, 2);
+  EXPECT_EQ(schema_migrations().back().name, "baseline_meta_v2");
 
   TempDbPath db_file("migrate_v1");
   auto opened = Database::open(db_file.path());
@@ -106,18 +108,19 @@ TEST(MigrationsTest, AppliesLockedV1SchemaFromEmptyDatabase) {
   auto applied = migrate(db);
   ASSERT_TRUE(applied.ok()) << applied.error().describe();
   EXPECT_EQ(applied.value().from_version, 0);
-  EXPECT_EQ(applied.value().to_version, 1);
-  EXPECT_EQ(applied.value().applied_count, 1);
+  EXPECT_EQ(applied.value().to_version, 2);
+  EXPECT_EQ(applied.value().applied_count, 2);
 
   auto after = current_schema_version(db);
   ASSERT_TRUE(after.ok());
-  EXPECT_EQ(after.value(), 1);
+  EXPECT_EQ(after.value(), 2);
 
   const char* tables[] = {
       "schema_migrations", "settings",       "config_history", "models",
       "cameras",           "events",         "event_feedback", "alerts",
-      "stats_hourly",      "baseline_windows", "camera_health", "system_events",
-      "audit_log",         "sessions",       "users",          "snapshot_index",
+      "stats_hourly",      "baseline_windows", "baseline_meta", "camera_health",
+      "system_events",     "audit_log",      "sessions",       "users",
+      "snapshot_index",
   };
   for (const char* table : tables) {
     SCOPED_TRACE(table);
@@ -138,14 +141,18 @@ TEST(MigrationsTest, AppliesLockedV1SchemaFromEmptyDatabase) {
                          "WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex%'"),
             8);
 
-  auto rows = db.prepare("SELECT version, applied_at_utc FROM schema_migrations");
+  auto rows = db.prepare(
+      "SELECT version, applied_at_utc FROM schema_migrations ORDER BY version ASC");
   ASSERT_TRUE(rows.ok());
+  for (std::int64_t expected_version = 1; expected_version <= 2; ++expected_version) {
+    bool row = false;
+    ASSERT_TRUE(rows.value().step(row).ok());
+    ASSERT_TRUE(row);
+    EXPECT_EQ(rows.value().column_int64(0), expected_version);
+    const auto timestamp = sentinel::core::parse_utc_ms(rows.value().column_text(1));
+    ASSERT_TRUE(timestamp.ok()) << timestamp.error().describe();
+  }
   bool row = false;
-  ASSERT_TRUE(rows.value().step(row).ok());
-  ASSERT_TRUE(row);
-  EXPECT_EQ(rows.value().column_int64(0), 1);
-  const auto timestamp = sentinel::core::parse_utc_ms(rows.value().column_text(1));
-  ASSERT_TRUE(timestamp.ok()) << timestamp.error().describe();
   ASSERT_TRUE(rows.value().step(row).ok());
   EXPECT_FALSE(row);
 
@@ -161,10 +168,10 @@ TEST(MigrationsTest, ReapplyingIsANoOp) {
 
   auto second = migrate(db);
   ASSERT_TRUE(second.ok()) << second.error().describe();
-  EXPECT_EQ(second.value().from_version, 1);
-  EXPECT_EQ(second.value().to_version, 1);
+  EXPECT_EQ(second.value().from_version, 2);
+  EXPECT_EQ(second.value().to_version, 2);
   EXPECT_EQ(second.value().applied_count, 0);
-  EXPECT_EQ(scalar_count(db, "SELECT COUNT(*) FROM schema_migrations"), 1);
+  EXPECT_EQ(scalar_count(db, "SELECT COUNT(*) FROM schema_migrations"), 2);
 }
 
 TEST(MigrationsTest, EnforcesCheckConstraintsForeignKeysAndCascade) {

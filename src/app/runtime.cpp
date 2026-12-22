@@ -40,6 +40,8 @@
 #include "app/inference_router.hpp"
 #include "app/runtime_config.hpp"
 #include "app/vision_config.hpp"
+#include "baseline/baseline_config.hpp"
+#include "baseline/baseline_service.hpp"
 #include "core/config.hpp"
 #include "core/crypto.hpp"
 #include "core/env.hpp"
@@ -58,6 +60,8 @@
 #include "store/migrations.hpp"
 #include "store/sqlite.hpp"
 #include "store/system_event_repo.hpp"
+#include "verify/verification_config.hpp"
+#include "verify/verification_service.hpp"
 #include "vision/detector_model.hpp"
 #include "vision/inference.hpp"
 #include "vision/onnx_runtime_backend.hpp"
@@ -173,6 +177,17 @@ bool same_stream_settings(const CameraRuntimeConfig& a, const CameraRuntimeConfi
          a.reconnect_backoff_ms == b.reconnect_backoff_ms;
 }
 
+int baseline_retention_days(const json& document) {
+  const auto retention = document.find("retention");
+  if (retention != document.end() && retention->is_object()) {
+    const auto days = retention->find("baseline_days");
+    if (days != retention->end() && days->is_number_integer()) {
+      return std::max(7, days->get<int>());
+    }
+  }
+  return 400;
+}
+
 }  // namespace
 
 struct Runtime::Impl {
@@ -210,6 +225,8 @@ struct Runtime::Impl {
   std::unique_ptr<api::ApiServer> api_server;
   std::unique_ptr<alert::AlertDispatcher> alert_dispatcher;
   std::unique_ptr<evidence::EvidenceService> evidence_service;
+  std::unique_ptr<baseline::BaselineService> baseline_service;
+  std::unique_ptr<verify::VerificationService> verification_service;
   std::unique_ptr<InferenceResultRouter> inference_router;
   std::map<std::string, std::unique_ptr<vision::InferenceService>> services_by_key;
   std::map<std::string, std::shared_ptr<vision::DetectorModel>> models_by_key;
@@ -231,6 +248,8 @@ struct Runtime::Impl {
     camera_options.evidence_service = evidence_service.get();
     camera_options.alert_dispatcher = alert_dispatcher.get();
     camera_options.preview_hub = preview_hub.get();
+    camera_options.baseline_service = baseline_service.get();
+    camera_options.verification_service = verification_service.get();
     camera_options.site_timezone = "UTC";
     return camera_options;
   }
@@ -251,6 +270,14 @@ struct Runtime::Impl {
       }
     }
     runners.clear();
+    if (baseline_service) {
+      baseline_service->stop();
+      baseline_service.reset();
+    }
+    if (verification_service) {
+      verification_service->stop();
+      verification_service.reset();
+    }
     if (evidence_service) {
       evidence_service->stop();
       evidence_service.reset();
@@ -313,6 +340,17 @@ struct Runtime::Impl {
       return core::Status::error(core::ErrorCode::validation_error,
                                  evidence_config.error().message, "evidence_config");
     }
+    const auto baseline_config = baseline::parse_baseline_config(document);
+    if (!baseline_config) {
+      return core::Status::error(core::ErrorCode::validation_error,
+                                 baseline_config.error().message, "baseline_config");
+    }
+    const auto verification_config =
+        verify::parse_verification_config(document, options.env_lookup);
+    if (!verification_config) {
+      return core::Status::error(core::ErrorCode::validation_error,
+                                 verification_config.error().message, "verification_config");
+    }
     const auto alert_config = alert::parse_alert_runtime_config(document, options.env_lookup);
     if (!alert_config) {
       return core::Status::error(core::ErrorCode::validation_error, alert_config.error().message,
@@ -349,6 +387,17 @@ struct Runtime::Impl {
       return core::Status::error(core::ErrorCode::validation_error,
                                  evidence_config.error().message, "evidence_config");
     }
+    const auto baseline_config = baseline::parse_baseline_config(document);
+    if (!baseline_config) {
+      return core::Status::error(core::ErrorCode::validation_error,
+                                 baseline_config.error().message, "baseline_config");
+    }
+    const auto verification_config =
+        verify::parse_verification_config(document, options.env_lookup);
+    if (!verification_config) {
+      return core::Status::error(core::ErrorCode::validation_error,
+                                 verification_config.error().message, "verification_config");
+    }
     auto alert_config = alert::parse_alert_runtime_config(document, options.env_lookup);
     if (!alert_config) {
       return core::Status::error(core::ErrorCode::validation_error, alert_config.error().message,
@@ -371,6 +420,34 @@ struct Runtime::Impl {
                                    "vision_config");
       }
       new_pipelines.push_back(std::move(pipeline));
+    }
+    std::map<std::string, baseline::BaselineCameraConfig> baseline_cameras;
+    std::set<std::string> enabled_camera_ids;
+    for (std::size_t i = 0; i < new_pipelines.size(); ++i) {
+      baseline_cameras.emplace(runtime_config.value().cameras[i].id, new_pipelines[i]->baseline);
+      enabled_camera_ids.insert(runtime_config.value().cameras[i].id);
+    }
+    // Disabled cameras still appear in the baseline coverage view as
+    // "disabled" so operators can see their configured zone/class profiles.
+    if (const auto cameras_json = document.find("cameras");
+        cameras_json != document.end() && cameras_json->is_array()) {
+      for (const auto& entry : *cameras_json) {
+        if (!entry.is_object() || !entry.contains("id") || !entry.at("id").is_string()) {
+          continue;
+        }
+        const std::string disabled_id = entry.at("id").get<std::string>();
+        if (enabled_camera_ids.find(disabled_id) != enabled_camera_ids.end()) {
+          continue;
+        }
+        auto parsed_disabled = parse_vision_pipeline_config(document, {}, disabled_id);
+        if (!parsed_disabled) {
+          continue;
+        }
+        baseline::BaselineCameraConfig camera_baseline =
+            std::move(parsed_disabled.value().baseline);
+        camera_baseline.config.enabled = false;
+        baseline_cameras.emplace(disabled_id, std::move(camera_baseline));
+      }
     }
 
     // Stage missing models and inference services (no mutation on failure).
@@ -475,6 +552,15 @@ struct Runtime::Impl {
       } else {
         ++it;
       }
+    }
+    // Baseline profiles: zone geometry/class changes produce new zone hashes
+    // and reset affected buckets before runners pick up the new config.
+    if (baseline_service) {
+      baseline_service->reconfigure(baseline_config.value(), baseline_retention_days(document),
+                                    std::move(baseline_cameras), site_timezone);
+    }
+    if (verification_service) {
+      verification_service->reconfigure(verification_config.value(), site_timezone);
     }
     // Reconfigure or (re)start runners.
     for (std::size_t i = 0; i < runtime_config.value().cameras.size(); ++i) {
@@ -689,6 +775,21 @@ bool Runtime::start(std::string& error, int& exit_code) {
                  "invalid alert configuration: " + alert_config.error().describe());
     return false;
   }
+  const core::Result<baseline::BaselineConfig> baseline_config =
+      baseline::parse_baseline_config(*document);
+  if (!baseline_config) {
+    s.fail_start(error, exit_code, kExitConfigInvalid,
+                 "invalid baseline configuration: " + baseline_config.error().describe());
+    return false;
+  }
+  const core::Result<verify::VerificationConfig> verification_config =
+      verify::parse_verification_config(*document, s.options.env_lookup);
+  if (!verification_config) {
+    s.fail_start(error, exit_code, kExitConfigInvalid,
+                 "invalid verification configuration: " +
+                     verification_config.error().describe());
+    return false;
+  }
 
   // 7. Authentication/session service (Section 11.2).
   {
@@ -788,6 +889,50 @@ bool Runtime::start(std::string& error, int& exit_code) {
     }
   }
 
+  {
+    baseline::BaselineServiceOptions baseline_options;
+    baseline_options.site_timezone = alert_config.value().site_timezone;
+    baseline_options.config = baseline_config.value();
+    baseline_options.db = s.db.get();
+    baseline_options.metrics = &s.metrics;
+    baseline_options.logger = s.logger.get();
+    baseline_options.background = true;
+    baseline_options.retention_days = baseline_retention_days(*document);
+    s.baseline_service =
+        std::make_unique<baseline::BaselineService>(std::move(baseline_options));
+    const core::Status baseline_started = s.baseline_service->start();
+    if (!baseline_started) {
+      s.fail_start(error, exit_code, kExitStartupFailed,
+                   "cannot start baseline service: " + baseline_started.error().describe());
+      return false;
+    }
+  }
+  {
+    verify::VerificationServiceOptions verification_options;
+    verification_options.data_dir = s.options.data_dir;
+    verification_options.site_timezone = alert_config.value().site_timezone;
+    verification_options.config = verification_config.value();
+    verification_options.event_repo = s.event_repo.get();
+    verification_options.metrics = &s.metrics;
+    verification_options.logger = s.logger.get();
+    alert::AlertDispatcher* dispatcher = s.alert_dispatcher.get();
+    verification_options.on_gated_ready =
+        [dispatcher](const std::string& event_id) {
+          if (dispatcher != nullptr) {
+            dispatcher->on_event_confirmed(event_id);
+          }
+        };
+    s.verification_service =
+        std::make_unique<verify::VerificationService>(std::move(verification_options));
+    const core::Status verification_started = s.verification_service->start();
+    if (!verification_started) {
+      s.fail_start(error, exit_code, kExitStartupFailed,
+                   "cannot start verification service: " +
+                       verification_started.error().describe());
+      return false;
+    }
+  }
+
   // 10. Models, inference services and camera runners (shared hot-reload path).
   {
     const core::Status applied = s.apply_config(*document);
@@ -813,6 +958,8 @@ bool Runtime::start(std::string& error, int& exit_code) {
     context.system_event_repo = s.system_event_repo.get();
     context.alert_dispatcher = s.alert_dispatcher.get();
     context.evidence_service = s.evidence_service.get();
+    context.baseline_service = s.baseline_service.get();
+    context.verification_service = s.verification_service.get();
     context.auth = s.auth_service.get();
     context.config = s.config_service.get();
     context.previews = s.preview_hub.get();

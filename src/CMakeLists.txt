@@ -256,6 +256,50 @@ sentinel_apply_strict_warnings(sentinel_alert)
 sentinel_apply_sanitizers(sentinel_alert)
 
 # ---------------------------------------------------------------------------
+# sentinel_baseline: Welford statistics repository, window aggregation,
+# warm-up/scoring, EWMA drift adaptation and reset (Phase 6, Sections 6.9/8.9)
+# ---------------------------------------------------------------------------
+add_library(sentinel_baseline STATIC
+  baseline/baseline_math.cpp
+  baseline/baseline_config.cpp
+  baseline/baseline_repo.cpp
+  baseline/baseline_aggregator.cpp
+  baseline/baseline_service.cpp
+)
+add_library(sentinel::baseline ALIAS sentinel_baseline)
+target_include_directories(sentinel_baseline PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sentinel_baseline
+  PUBLIC
+    sentinel::core
+    sentinel::geom
+    sentinel::rules
+    sentinel::store
+    sentinel::track
+)
+sentinel_apply_strict_warnings(sentinel_baseline)
+sentinel_apply_sanitizers(sentinel_baseline)
+
+# ---------------------------------------------------------------------------
+# sentinel_verify: optional VLM verification hook (Phase 6, Section 6.10)
+# ---------------------------------------------------------------------------
+add_library(sentinel_verify STATIC
+  verify/verification_config.cpp
+  verify/http_verifier.cpp
+  verify/verification_service.cpp
+)
+add_library(sentinel::verify ALIAS sentinel_verify)
+target_include_directories(sentinel_verify PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(sentinel_verify
+  PUBLIC
+    sentinel::core
+    sentinel::store
+  PRIVATE
+    sentinel::alert
+)
+sentinel_apply_strict_warnings(sentinel_verify)
+sentinel_apply_sanitizers(sentinel_verify)
+
+# ---------------------------------------------------------------------------
 # sentinel_api: embedded HTTP server, authentication/RBAC, configuration
 # lifecycle service, REST/media routes and diagnostics (Phase 5)
 # ---------------------------------------------------------------------------
@@ -279,8 +323,10 @@ target_link_libraries(sentinel_api
     opencv_core
   PRIVATE
     sentinel::alert
+    sentinel::baseline
     sentinel::evidence
     sentinel::media
+    sentinel::verify
     opencv_imgproc
     opencv_imgcodecs
     httplib::httplib
@@ -309,6 +355,8 @@ target_link_libraries(sentinel_app
   PUBLIC
     sentinel::core
     sentinel::api
+    sentinel::baseline
+    sentinel::verify
     sentinel::evidence
     sentinel::media
     sentinel::store

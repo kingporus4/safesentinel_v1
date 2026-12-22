@@ -372,14 +372,43 @@ TEST_F(ApiMediaSystemTest, CamerasSnapshotTestPreviewAndBaselineEndpoints) {
   EXPECT_FALSE(test_fail.json_body().at("error").get<std::string>().empty());
   EXPECT_EQ(admin.post("/api/cameras/test", json{{"url", ""}}).status, 422);
 
-  // Baseline placeholders.
+  // Baseline coverage / reset.
   const Reply coverage = admin.get("/api/baseline/coverage");
-  ASSERT_EQ(coverage.status, 200);
-  EXPECT_TRUE(coverage.json_body().at("enabled").get<bool>());
-  EXPECT_TRUE(coverage.json_body().at("coverage").is_array());
+  ASSERT_EQ(coverage.status, 200) << coverage.body;
+  const json coverage_body = coverage.json_body();
+  EXPECT_TRUE(coverage_body.at("enabled").get<bool>());
+  ASSERT_TRUE(coverage_body.at("coverage").is_array());
+  EXPECT_GE(coverage_body.at("summary").at("entries").get<int>(), 1);
+  EXPECT_GE(coverage_body.at("summary").at("disabled").get<int>(), 1);
+  bool saw_configured_bucket = false;
+  for (const auto& entry : coverage_body.at("coverage")) {
+    if (entry.at("camera_id") == "cam_1" && entry.at("zone_id") == "loading_bay_2" &&
+        entry.at("class_name") == "person") {
+      saw_configured_bucket = true;
+      // The fixture camera is disabled, so its profile is reported as disabled.
+      EXPECT_EQ(entry.at("state"), "disabled");
+      EXPECT_EQ(entry.at("warmup_days"), 7);
+      EXPECT_EQ(entry.at("buckets_expected"), 168);
+      EXPECT_EQ(entry.at("buckets"), 0);
+      EXPECT_EQ(entry.at("buckets_warmed"), 0);
+      EXPECT_DOUBLE_EQ(entry.at("coverage").get<double>(), 0.0);
+      EXPECT_FALSE(entry.at("zone_hash").get<std::string>().empty());
+    }
+  }
+  EXPECT_TRUE(saw_configured_bucket);
+  EXPECT_DOUBLE_EQ(coverage_body.at("coverage_ratio").get<double>(), 0.0);
+  EXPECT_EQ(admin.post("/api/baseline/reset", json{{"scope", "bogus"}}).status, 422);
+  EXPECT_EQ(admin.post("/api/baseline/reset", json{{"scope", "camera"}}).status, 422);
+  EXPECT_EQ(admin.post("/api/baseline/reset", json{{"scope", "zone"}}).status, 422);
   const Reply reset = admin.post("/api/baseline/reset", json{{"scope", "all"}});
-  ASSERT_EQ(reset.status, 200);
+  ASSERT_EQ(reset.status, 200) << reset.body;
   EXPECT_TRUE(reset.json_body().at("ok").get<bool>());
+  EXPECT_EQ(reset.json_body().at("scope"), "all");
+  EXPECT_TRUE(reset.json_body().at("reset").contains("stats_rows"));
+  const Reply camera_reset =
+      admin.post("/api/baseline/reset", json{{"scope", "camera"}, {"camera_id", "cam_1"}});
+  ASSERT_EQ(camera_reset.status, 200) << camera_reset.body;
+  EXPECT_EQ(camera_reset.json_body().at("camera_id"), "cam_1");
 }
 
 TEST_F(ApiMediaSystemTest, SystemHealthLogsDiagnosticsBackupAndRestore) {
@@ -396,6 +425,8 @@ TEST_F(ApiMediaSystemTest, SystemHealthLogsDiagnosticsBackupAndRestore) {
   EXPECT_TRUE(health_body.at("components").at("evidence").at("codec_chain").is_array());
   EXPECT_FALSE(health_body.at("components").at("evidence").at("codec_chain").empty());
   EXPECT_GE(health_body.at("components").at("alerts").at("outbox_pending").get<int>(), 1);
+  EXPECT_EQ(health_body.at("components").at("verification").at("mode"), "off");
+  EXPECT_FALSE(health_body.at("components").at("verification").at("available").get<bool>());
   EXPECT_TRUE(health_body.contains("metrics"));
 
   EXPECT_EQ(admin.get("/api/metrics").status, 200);
@@ -504,6 +535,31 @@ TEST_F(ApiMediaSystemTest, SystemHealthLogsDiagnosticsBackupAndRestore) {
   const Reply garbage =
       admin.request("POST", "/api/system/restore", "not a zip", "application/zip", true, true);
   EXPECT_EQ(garbage.status, 422);
+}
+
+TEST_F(ApiMediaSystemTest, VerificationHookDegradesSafelyWhenEndpointAbsent) {
+  HttpSession admin = create_session();
+  const json base_health = admin.get("/api/system/health").json_body();
+  EXPECT_EQ(base_health.at("components").at("verification").at("mode"), "off");
+  EXPECT_FALSE(base_health.at("components").at("verification").at("available").get<bool>());
+
+  json document = document_;
+  document["verification"] = json{{"mode", "async"},
+                                  {"endpoint_url_env", "SAFE_SENTINEL_VLM_URL"},
+                                  {"min_severity", "high"},
+                                  {"max_per_camera_per_minute", 1},
+                                  {"max_per_day", 10}};
+  const Reply applied = admin.post("/api/config/apply", document);
+  ASSERT_EQ(applied.status, 200) << applied.body;
+  const json health = admin.get("/api/system/health").json_body();
+  EXPECT_EQ(health.at("components").at("verification").at("mode"), "async");
+  EXPECT_FALSE(health.at("components").at("verification").at("available").get<bool>());
+  EXPECT_EQ(health.at("components").at("verification").at("min_severity"), "high");
+
+  // Invalid verification mode is rejected by semantic validation + schema.
+  document["verification"]["mode"] = "always";
+  const Reply rejected = admin.post("/api/config/apply", document);
+  EXPECT_EQ(rejected.status, 422) << rejected.body;
 }
 
 }  // namespace

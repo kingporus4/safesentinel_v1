@@ -27,6 +27,14 @@ namespace sentinel::evidence {
 class EvidenceService;
 }
 
+namespace sentinel::baseline {
+class BaselineService;
+}
+
+namespace sentinel::verify {
+class VerificationService;
+}
+
 namespace sentinel::api {
 
 class AuthService;
@@ -48,6 +56,8 @@ struct ApiContext {
   store::SystemEventRepo* system_event_repo = nullptr;
   alert::AlertDispatcher* alert_dispatcher = nullptr;
   evidence::EvidenceService* evidence_service = nullptr;
+  baseline::BaselineService* baseline_service = nullptr;
+  verify::VerificationService* verification_service = nullptr;
   AuthService* auth = nullptr;
   ConfigService* config = nullptr;
   PreviewHub* previews = nullptr;

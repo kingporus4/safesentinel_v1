@@ -468,10 +468,64 @@ class SemanticValidator {
 
       if (camera.contains("homography")) {
         const Json& homography = camera.at("homography");
-        if (homography.at("image_points").size() != homography.at("world_points").size()) {
-          report_.add_error(append_path(camera_path, "homography"), "invalid_homography",
+        const std::string homography_path = append_path(camera_path, "homography");
+        const Json& image_points = homography.at("image_points");
+        const Json& world_points = homography.at("world_points");
+        if (image_points.size() != world_points.size()) {
+          report_.add_error(homography_path, "invalid_homography",
                             "image_points and world_points must hold the same number of "
                             "correspondences");
+        } else if (image_points.size() < 4) {
+          report_.add_error(homography_path, "invalid_homography",
+                            "homography requires at least 4 point correspondences");
+        } else {
+          std::vector<Point> image_vec;
+          std::vector<Point> world_vec;
+          image_vec.reserve(image_points.size());
+          world_vec.reserve(world_points.size());
+          bool coordinates_valid = true;
+          for (std::size_t k = 0; k < image_points.size(); ++k) {
+            const Point image = read_point(image_points.at(k));
+            const Point world = read_point(world_points.at(k));
+            if (!std::isfinite(image.x) || !std::isfinite(image.y) || image.x < 0.0 ||
+                image.x > 1.0 || image.y < 0.0 || image.y > 1.0) {
+              report_.add_error(append_index(append_path(homography_path, "image_points"), k),
+                                "invalid_homography",
+                                "image points must be normalized coordinates in [0,1]");
+              coordinates_valid = false;
+            }
+            if (!std::isfinite(world.x) || !std::isfinite(world.y)) {
+              report_.add_error(append_index(append_path(homography_path, "world_points"), k),
+                                "invalid_homography", "world points must be finite");
+              coordinates_valid = false;
+            }
+            image_vec.push_back(image);
+            world_vec.push_back(world);
+          }
+          const auto non_collinear = [](const std::vector<Point>& points) {
+            if (points.size() < 3) {
+              return false;
+            }
+            std::size_t second = 1;
+            while (second < points.size() &&
+                   point_distance(points[0], points[second]) <= kGeometryEpsilon) {
+              ++second;
+            }
+            if (second >= points.size()) {
+              return false;
+            }
+            for (std::size_t k = second + 1; k < points.size(); ++k) {
+              if (std::abs(cross(points[0], points[second], points[k])) > kGeometryEpsilon) {
+                return true;
+              }
+            }
+            return false;
+          };
+          if (coordinates_valid &&
+              (!non_collinear(image_vec) || !non_collinear(world_vec))) {
+            report_.add_error(homography_path, "invalid_homography",
+                              "homography correspondences are degenerate (collinear points)");
+          }
         }
       }
 

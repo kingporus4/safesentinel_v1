@@ -655,7 +655,9 @@ class BaselineAnomalyEvaluator final : public RuleEvaluator {
         {"z", baseline.z},
         {"samples", baseline.samples},
         {"metric", baseline.metric},
+        {"class_name", baseline.class_name},
         {"baseline_score", subscore},
+        {"baseline_z", baseline.z},
         {"zone_id", context.zone_id}};
     signal.reason = "baseline anomaly on " + baseline.metric + " in zone '" + context.zone_id +
                     "' (z=" + format_seconds(baseline.z) + ")";

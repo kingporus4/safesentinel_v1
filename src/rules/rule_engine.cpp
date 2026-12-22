@@ -60,6 +60,38 @@ double distance_squared(const Track& first, const Track& second) {
   return dx * dx + dy * dy;
 }
 
+std::optional<double> best_baseline_score(const std::vector<BaselineEvaluation>& baselines,
+                                          const std::string& zone_id,
+                                          const std::string& class_name,
+                                          const std::vector<std::string>& target_classes) {
+  if (zone_id.empty()) {
+    return std::nullopt;
+  }
+  bool found = false;
+  double best = 0.0;
+  for (const BaselineEvaluation& baseline : baselines) {
+    if (baseline.zone_id != zone_id) {
+      continue;
+    }
+    if (!class_name.empty()) {
+      if (!baseline.class_name.empty() && baseline.class_name != class_name) {
+        continue;
+      }
+    } else if (!target_classes.empty() && !baseline.class_name.empty() &&
+               !class_in_set(baseline.class_name, target_classes)) {
+      continue;
+    }
+    if (!found || baseline.s_b > best) {
+      best = baseline.s_b;
+      found = true;
+    }
+  }
+  if (!found) {
+    return std::nullopt;
+  }
+  return best;
+}
+
 }  // namespace
 
 std::string_view to_string(RuleEventKind kind) noexcept {
@@ -127,6 +159,16 @@ std::map<std::string, RuleSignal> RuleEngine::evaluate_signals(
   base.homography = homography_.has_value() ? &*homography_ : nullptr;
   base.analysis_fps = options_.analysis_fps;
 
+  const auto attach_baseline_score = [&](RuleSignal& signal, const std::string& class_name) {
+    if (!definition.use_baseline || definition.type == RuleType::baseline_anomaly) {
+      return;
+    }
+    const std::optional<double> score = best_baseline_score(
+        input.baselines, signal.zone_id, class_name, definition.target_classes);
+    if (score.has_value()) {
+      signal.metrics["baseline_score"] = *score;
+    }
+  };
   const auto evaluate_track = [&](std::size_t index) {
     RuleContext context = base;
     context.primary_track = index;
@@ -135,6 +177,7 @@ std::map<std::string, RuleSignal> RuleEngine::evaluate_signals(
       if (signal.subject_key.empty()) {
         signal.subject_key = "track:" + std::to_string(tracks[index].id);
       }
+      attach_baseline_score(signal, tracks[index].class_name);
       signals.emplace(signal.subject_key, std::move(signal));
     }
   };
@@ -207,6 +250,7 @@ std::map<std::string, RuleSignal> RuleEngine::evaluate_signals(
           context.secondary_track = index_b;
           RuleSignal signal = runtime.evaluator->evaluate(context);
           if (signal.matched) {
+            attach_baseline_score(signal, tracks[index_a].class_name);
             signals.emplace(signal.subject_key, std::move(signal));
           }
         }
@@ -219,6 +263,7 @@ std::map<std::string, RuleSignal> RuleEngine::evaluate_signals(
         context.zone_id = zone_id;
         RuleSignal signal = runtime.evaluator->evaluate(context);
         if (signal.matched) {
+          attach_baseline_score(signal, {});
           signals.emplace(signal.subject_key, std::move(signal));
         }
       }
@@ -226,7 +271,14 @@ std::map<std::string, RuleSignal> RuleEngine::evaluate_signals(
     case RuleType::baseline_anomaly:
       for (const std::string& zone_id : definition.zones) {
         for (const BaselineEvaluation& baseline : input.baselines) {
+          if (!baseline.at_boundary) {
+            continue;  // R8 persistence is evaluated per bucket boundary
+          }
           if (baseline.zone_id != zone_id) {
+            continue;
+          }
+          if (!definition.target_classes.empty() && !baseline.class_name.empty() &&
+              !class_in_set(baseline.class_name, definition.target_classes)) {
             continue;
           }
           if (definition.params.metric != "any" &&

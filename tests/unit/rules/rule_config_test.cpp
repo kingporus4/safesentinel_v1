@@ -252,6 +252,21 @@ TEST(RuleConfigTest, ParsesHomographyAndRejectsDegenerateOrInvalidRules) {
   ASSERT_FALSE(bad_homography.ok());
   EXPECT_EQ(bad_homography.error().code, ErrorCode::invalid_argument);
 
+  // Image points outside [0,1] are rejected.
+  json out_of_range = document;
+  out_of_range["cameras"][0]["homography"]["image_points"][0] = json::array({-0.1, 0.2});
+  const auto bad_range = parse_camera_rules(out_of_range, "yard_cam_04");
+  ASSERT_FALSE(bad_range.ok());
+  EXPECT_NE(bad_range.error().message.find("normalized"), std::string::npos);
+
+  // Inconsistent correspondences produce a reprojection error above 1 m.
+  json noisy = document;
+  noisy["cameras"][0]["homography"]["image_points"].push_back(json::array({0.5, 0.5}));
+  noisy["cameras"][0]["homography"]["world_points"].push_back(json::array({5.0, 20.0}));
+  const auto bad_reprojection = parse_camera_rules(noisy, "yard_cam_04");
+  ASSERT_FALSE(bad_reprojection.ok());
+  EXPECT_NE(bad_reprojection.error().message.find("reprojection"), std::string::npos);
+
   // Crowding without max_count.
   json crowding = minimal_document();
   crowding["cameras"][0]["rules"] = json::array({rule_json(R"({

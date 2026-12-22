@@ -1,5 +1,6 @@
 #include "rules/rule_config.hpp"
 
+#include <cmath>
 #include <set>
 #include <string>
 #include <utility>
@@ -364,24 +365,44 @@ core::Result<CameraRuleSet> parse_camera_rules(const nlohmann::json& document,
     std::vector<geom::Vec2> image_points;
     std::vector<geom::Vec2> world_points;
     for (const auto& point : homography.value("image_points", json::array())) {
-      if (const auto parsed = parse_vec2(point)) {
-        image_points.push_back(*parsed);
+      const auto parsed = parse_vec2(point);
+      if (!parsed.has_value() || !std::isfinite(parsed->x) || !std::isfinite(parsed->y) ||
+          parsed->x < -1e-6 || parsed->x > 1.0 + 1e-6 || parsed->y < -1e-6 ||
+          parsed->y > 1.0 + 1e-6) {
+        return Error{ErrorCode::invalid_argument,
+                     "camera '" + result.camera_id +
+                         "' homography image_points must be normalized coordinates in [0,1]",
+                     result.camera_id};
       }
+      image_points.push_back(*parsed);
     }
     for (const auto& point : homography.value("world_points", json::array())) {
-      if (const auto parsed = parse_vec2(point)) {
-        world_points.push_back(*parsed);
+      const auto parsed = parse_vec2(point);
+      if (!parsed.has_value() || !std::isfinite(parsed->x) || !std::isfinite(parsed->y)) {
+        return Error{ErrorCode::invalid_argument,
+                     "camera '" + result.camera_id + "' homography world_points are invalid",
+                     result.camera_id};
       }
+      world_points.push_back(*parsed);
     }
     if (image_points.size() != world_points.size() || image_points.size() < 4) {
       return Error{ErrorCode::invalid_argument,
                    "camera '" + result.camera_id + "' homography points are invalid",
                    result.camera_id};
     }
-    auto fitted = geom::Homography::compute(image_points, world_points);
-    if (!fitted.has_value()) {
+    double reprojection_error = 0.0;
+    auto fitted = geom::Homography::compute(image_points, world_points, &reprojection_error);
+    if (!fitted.has_value() || !std::isfinite(reprojection_error)) {
       return Error{ErrorCode::invalid_argument,
                    "camera '" + result.camera_id + "' homography is degenerate",
+                   result.camera_id};
+    }
+    constexpr double kMaxReprojectionErrorM = 1.0;
+    if (reprojection_error > kMaxReprojectionErrorM) {
+      return Error{ErrorCode::invalid_argument,
+                   "camera '" + result.camera_id +
+                       "' homography reprojection error exceeds 1.0 m (error=" +
+                       std::to_string(reprojection_error) + " m)",
                    result.camera_id};
     }
     result.homography = *fitted;

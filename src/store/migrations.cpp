@@ -198,6 +198,20 @@ CREATE TABLE snapshot_index (
 );
 )SQL";
 
+// Phase 6: per (camera, zone, class, zone_hash) baseline metadata used for
+// warm-up tracking and daily EWMA drift adaptation (Section 6.9 / 8.9).
+constexpr std::string_view kBaselineMetaV2Sql = R"SQL(
+CREATE TABLE baseline_meta (
+  camera_id TEXT NOT NULL,
+  zone_id TEXT NOT NULL,
+  class_name TEXT NOT NULL,
+  zone_hash TEXT NOT NULL,
+  first_seen_utc TEXT NOT NULL,
+  last_drift_date TEXT,
+  PRIMARY KEY (camera_id, zone_id, class_name, zone_hash)
+);
+)SQL";
+
 Status validate_migrations(const std::vector<Migration>& migrations) {
   for (std::size_t i = 0; i < migrations.size(); ++i) {
     const Migration& migration = migrations[i];
@@ -249,6 +263,7 @@ Result<MigrationResult> fail_migration(const Status& failure, const Migration& m
 const std::vector<Migration>& schema_migrations() {
   static const std::vector<Migration> migrations = {
       Migration{1, "initial_schema_v1", kInitialSchemaV1Sql},
+      Migration{2, "baseline_meta_v2", kBaselineMetaV2Sql},
   };
   return migrations;
 }

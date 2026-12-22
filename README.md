@@ -9,7 +9,7 @@ passively in read-only mode, and puts visual evidence behind every alert
 The locked design baseline is
 [`SYSTEM_ARCHITECTURE_AND_PLAN.md`](SYSTEM_ARCHITECTURE_AND_PLAN.md) (v1.2).
 
-## Status: Phase 5 - Embedded Server, Auth, Config Lifecycle, Web UI
+## Status: Phase 6 - Statistical Baseline, Homography Validation, VLM Hook
 
 Implemented and covered by tests:
 
@@ -20,8 +20,10 @@ Implemented and covered by tests:
   embedding, monotonic/wall clock helpers, ULID-style event ids, libsodium
   crypto (Argon2id, AES-256-GCM, SHA-256, HMAC-SHA256), metrics registry,
   secret-redacting structured logging (spdlog), and bounded queue.
-- SQLite wrapper + forward-only migration framework with the initial v1 schema
-  and the `camera_health` repository (`sentinel::store`).
+- SQLite wrapper + forward-only migration framework with the locked v1 schema,
+  the `baseline_meta` v2 migration and repositories for camera health, events,
+  alerts, auth, config, system events and baseline statistics
+  (`sentinel::store`, `sentinel::baseline`).
 - Site configuration v1.0 draft-07 JSON Schema, example config, strict JSON
   loader, schema validation, and semantic validation (ids, geometry, schedules,
   cross-references, persistence sampling warnings).
@@ -122,8 +124,8 @@ Implemented and covered by tests:
     (`s_conf`/`s_persist`/baseline sub-score), and evaluators for
     `zone_presence`, `loitering`, `stationary` (with per-zone/class
     `StationaryMemory` track-break continuation), `wrong_direction`, `proximity`
-    (near-miss pairs with lost-track grace), `crowding`, `line_crossing` and a
-    `baseline_anomaly` hook ready for the Phase 6 baseline layer.
+    (near-miss pairs with lost-track grace), `crowding`, `line_crossing` and
+    `baseline_anomaly` (wired to the Phase 6 statistical baseline layer).
   - `RuleEngine` instance state machine (IDLE -> CANDIDATE -> ACTIVE ->
     COOLDOWN) with persistence hit windows, release grace, subject/zone/rule
     cooldown scopes, severity escalation after `escalate_after_seconds`,
@@ -228,7 +230,8 @@ Implemented and covered by tests:
     only zones/rules/pipeline settings changed (no media restart), restarts
     only cameras whose stream fields changed, starts/stops runners for
     added/removed cameras, reconfigures evidence camera contexts (keeping
-    unchanged ring buffers) and alert channels/bindings/schedules, and prunes
+    unchanged ring buffers), baseline camera profiles/global settings,
+    verification config and alert channels/bindings/schedules, and prunes
     unused inference services.
   - REST and media endpoints (Section 18.2): health/readiness, setup/login/
     logout/me/password, users CRUD, config draft/validate/apply/history/
@@ -239,23 +242,25 @@ Implemented and covered by tests:
     id-based snapshot serving and clip streaming with HTTP Range (206) for
     `<video>` seeking, Guard Co-Pilot overview (plain-language cards, notices,
     guard_ui) and shift handover summary with overnight shift windows, alert
-    outbox/test-send/manual-retry, baseline coverage/reset placeholders, system
-    health/metrics/log tail/version, redacted diagnostics ZIP and online
-    SQLite backup (store-only ZIP) with restore dry-run validation.
+    outbox/test-send/manual-retry, real baseline coverage/reset APIs (Section
+    6.9/18.2), system health/metrics/log tail/version, redacted diagnostics ZIP
+    and online SQLite backup (store-only ZIP) with restore dry-run validation.
   - Vanilla HTML5/CSS/JS Web UI (`web/`, no build step, no external assets,
     CSP `script-src 'self'`):
     - Admin console (`index.html` + `admin.js` + `admin-config.js`): setup
       wizard, login, dashboard (camera health, unreviewed counts, 7-day event
-      bars, outbox), camera monitor with connection test/snapshot, live
-      annotated preview polling, events feed + detail with snapshot/clip/video
-      playback and verdicts, users, system (health, logs, metrics, config
-      history + rollback, import/export, backup/restore dry-run, diagnostics),
-      version/licenses, and configuration editors sharing one draft/validate/
-      apply/discard toolbar: cameras & streams, interactive canvas for zones,
-      privacy masks and direction arrows (aspect-ratio letterbox aware,
-      drag/right-click vertex editing, undo), rule template builder (type
-      presets, classes, zones, schedule, channels, params/persistence/cooldown),
-      schedules editor, alert channels + outbox, advanced raw JSON.
+      bars, outbox, baseline coverage), camera monitor with connection
+      test/snapshot, live annotated preview polling, events feed + detail with
+      snapshot/clip/video playback, verdicts and AI verification badge,
+      baseline coverage/warm-up page with reset controls, users, system
+      (health, logs, metrics, config history + rollback, import/export,
+      backup/restore dry-run, diagnostics), version/licenses, and configuration
+      editors sharing one draft/validate/apply/discard toolbar: cameras &
+      streams, interactive canvas for zones, privacy masks and direction arrows
+      (aspect-ratio letterbox aware, drag/right-click vertex editing, undo),
+      rule template builder (type presets, classes, zones, schedule, channels,
+      params/persistence/cooldown), schedules editor, alert channels + outbox,
+      advanced raw JSON.
     - Guard Co-Pilot (`guard.html` + `guard.js` + `guard.css`, default landing
       for the operator role): calm green "All Clear — Watching N cameras"
       idle screen, plain-English alert cards ("Person near Loading Bay 2
@@ -271,13 +276,60 @@ Implemented and covered by tests:
     setup token to the console, resolves the web root relative to the
     executable or working directory, and stops HTTP before camera/evidence
     shutdown.
+- Statistical baseline, homography validation and optional VLM hook (Phase 6):
+  - `sentinel::baseline` (Sections 6.9 / 8.9): per-camera tumbling-window
+    aggregation (`object_count` unique confirmed tracks entering a zone,
+    `max_dwell_seconds`, `mean_speed`), Welford statistics per
+    `(camera, zone, class, local dow, hour, zone_hash)` in `stats_hourly`,
+    `baseline_meta` (v2 migration) for warm-up/drift metadata and
+    `baseline_windows` raw observations, robust sigma floor, absolute-delta
+    guards, warm-up (7 days AND min samples; no anomalies while warming up),
+    `zone_hash` invalidation when zone geometry/classes change, site-holiday
+    exclusion, batched maintenance-thread persistence, daily EWMA drift
+    adaptation at/after 03:00 site-local time with ±20% per-adaptation variance
+    bounds, raw-window pruning (7 days) and `baseline_days` retention, and
+    scoped reset/coverage reporting.
+  - Rule/scoring integration: R8 `baseline_anomaly` receives boundary
+    `BaselineEvaluation`s (class filtered by `target_classes`; cached
+    evaluations replay with `at_boundary=false` so persistence is evaluated per
+    bucket boundary; at most one active event per `(zone, metric)`), and
+    deterministic rules with `use_baseline: true` receive the matched baseline
+    sub-score in the fused score. `CameraPipeline`/`CameraRunner`/`Runtime`
+    wire the aggregator/service through startup, shutdown and hot reload.
+  - Accelerated 7-day simulation test (10,080 one-minute windows): cold-start
+    silence including an injected day-2 spike, persisted day-7 spike detection
+    (`z=96`, `s_b=1`), warm-up/coverage reporting, reset cold-start and EWMA
+    drift bounds.
+  - Homography validation: normalized image points, finite world points, >=4
+    non-collinear correspondences and RMS reprojection error <= 1.0 m in both
+    schema-adjacent semantic validation and rule parsing; metric
+    speed/distance paths covered for stationary, loitering and proximity rules.
+  - Optional VLM verification hook (`sentinel::verify`): `verification`
+    config section (off/async/gated, OpenAI-compatible endpoint URL/env,
+    API-key env, model, prompt template, timeout, `max_wait_ms`, per-camera/
+    minute and global daily caps, minimum severity); `OpenAiCompatibleVerifier`
+    sends the snapshot JPEG + prompt only (no clip); async attaches results
+    after immediate alerting, gated holds alert enqueueing up to
+    `max_wait_ms`; every transport/HTTP/parse/rate-limit/missing-endpoint path
+    fails open and stores `verification_json` (`verified`/`rejected`/
+    `unverified` + verdict/reason/confidence/mode); results appear in event
+    API payloads, alert payloads and the admin event detail badge. No VLM is
+    bundled.
+  - Baseline UI: Admin **Baseline** page (coverage summary cards, per-zone/
+    class state/warm-up day/sample/bucket counts, reset all and per-zone reset
+    controls for admins, recent `baseline_anomaly` events), dashboard coverage
+    card/system health summary and real `/api/baseline/coverage` /
+    `/api/baseline/reset` endpoints; health includes a `verification`
+    component.
 
 Not yet implemented:
 
-- Phase 6 baseline layer: statistical accumulators feeding the R8
-  `baseline_anomaly` evaluator are not wired yet (the engine accepts synthetic
-  `BaselineEvaluation` inputs and the evaluator is unit-tested; the baseline
-  coverage/reset APIs are placeholders).
+- Homography calibration wizard UI (click ground points + dimensions) and
+  camera-world metric overlays remain backlog items; homography configuration
+  and world-unit rules are implemented.
+- Bundled local VLM model and provider-specific adapters are not included; the
+  hook targets operator-configured OpenAI-compatible local/HTTP endpoints
+  (disabled by default).
 - Built-in HTTPS listener (`--tls-cert`/`--tls-key`): the pinned cpp-httplib
   target is compiled without a TLS backend; serve the LAN HTTP UI behind a TLS
   reverse proxy if encryption in transit is required (TLS support and
@@ -417,21 +469,26 @@ full node until SIGINT/SIGTERM, including the embedded HTTP server and Web UI
   engine; confirmed/updated/closed rule events are persisted to the `events`
   table and logged as structured `rules` records;
 - starts the configuration lifecycle service (draft/validate/apply/rollback,
-  hot reload), authentication service, alert dispatcher, evidence service and
-  HTTP API; configuration applied from the UI is hot-reloaded (cameras whose
-  stream fields did not change are reconfigured in place; evidence and alert
+  hot reload), authentication service, alert dispatcher, evidence service,
+  statistical baseline service (window commits, Welford batches, drift
+  maintenance), optional VLM verification service and HTTP API; configuration
+  applied from the UI is hot-reloaded (cameras whose stream fields did not
+  change are reconfigured in place; evidence, baseline, verification and alert
   configuration are updated atomically);
 - updates `camera_health`, per-camera metrics and JSON logs in
   `<data-dir>/logs/sentinel.log`;
 - on stop, stops the HTTP server first, joins camera threads (closing active
-  rule events), stops evidence/alert workers, flushes final health rows,
-  checkpoints the WAL and closes the database.
+  rule events), stops the baseline and verification services (flushing pending
+  baseline windows/metadata), stops evidence/alert workers, flushes final
+  health rows, checkpoints the WAL and closes the database.
 
 `sentinel-media-child` must sit next to `safe-sentinel` in `bin/` (or be
 overridden with `SAFE_SENTINEL_MEDIA_CHILD`). `--diagnostics` still prints a
 banner and exits with code `3`; the redacted diagnostics ZIP is available from
 the admin console or `GET /api/system/diagnostics`. See
-`docs/phase5-server-auth-ui.md` for the API/UI walkthrough and security notes.
+`docs/phase5-server-auth-ui.md` for the API/UI walkthrough and security notes,
+and `docs/phase6-baseline-and-verification.md` for baseline math/config, the
+optional VLM verification hook and homography validation.
 
 ## Configuration
 
@@ -548,8 +605,8 @@ docs/adr/     architecture decision records
 licenses/     third-party license texts
 models/       model manifest (binaries excluded; fetch/export with checksum)
 src/core/     foundational utilities (result, time, ids, crypto, logging, config)
-src/store/    SQLite wrapper, migrations, HealthRepo, EventRepo, SystemEventRepo,
-              AlertRepo
+src/store/    SQLite wrapper, migrations (v1 + baseline_meta v2), HealthRepo,
+              EventRepo, SystemEventRepo, AlertRepo, AuthRepo, ConfigRepo
 src/app/      CLI, validate-config, StreamHealthReporter, runtime, CameraPipeline,
               vision/rule/evidence config parsing, --simulate-video
 src/media/    IFrameSource contract, SSFR wire format, ChildProcess, FrameSampler,
@@ -562,13 +619,16 @@ src/geom/     polygons, anchor/line/direction geometry, homography, timezone
               schedule evaluator
 src/rules/    rule definitions/config, evaluators R1-R8, StationaryMemory,
               rule engine state machine, event lifecycle, scoring
-src/baseline/ statistical baseline
+src/baseline/ baseline math/config/zone_hash, BaselineRepo, window aggregator,
+              BaselineService (Welford, warm-up, drift, reset, coverage)
 src/evidence/ evidence ring buffer, overlays/JPEG, atomic files, FFmpeg libav clip
               encoder (libopenh264/mpeg4/mjpeg), EvidenceService (snapshots,
               spool, retention, watermarks, recovery)
 src/alert/    alert outbox dispatcher, Telegram/webhook channels, templates,
               HMAC payload signing, WinHTTP/libcurl HTTP client
-src/verify/   optional VLM verification contract
+src/verify/   IVerifier contract, verification config/HTTP client (OpenAI-
+              compatible), VerificationService (off/async/gated, rate limits,
+              fail-open, verification_json)
 src/api/      embedded HTTP server, auth/RBAC, config lifecycle, REST/media routes,
               Guard presenter, preview cache, diagnostics/backup ZIP
 web/          vanilla HTML5/CSS/JS admin console (index.html, admin.js,
@@ -588,6 +648,8 @@ tools/        model export, vision fixture generation, license checks
   `docs/adr/ADR-002-clip-codec-licensing.md`
 - Phase 4 evidence and alerts: `docs/phase4-evidence-and-alerts.md`
 - Phase 5 server, auth and web UI: `docs/phase5-server-auth-ui.md`
+- Phase 6 baseline, homography validation and VLM hook:
+  `docs/phase6-baseline-and-verification.md`
 - Third-party licenses and obligations: `THIRD_PARTY_NOTICES.md` and
   `licenses/`
 - Licensing policy: no GPL/AGPL components in the default build; the default
