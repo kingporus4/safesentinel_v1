@@ -318,7 +318,7 @@ int DesktopShell::run() {
   }
   g_signal_connect(app_, "activate", G_CALLBACK(on_activate), this);
   static const GActionEntry app_actions[] = {
-      {"guard", on_guard_action, nullptr, nullptr, nullptr},
+      {"guard", on_guard_action, nullptr, nullptr, nullptr, {nullptr, nullptr, nullptr}},
   };
   g_action_map_add_action_entries(G_ACTION_MAP(app_), app_actions,
                                   static_cast<gint>(G_N_ELEMENTS(app_actions)), this);
