@@ -10,6 +10,7 @@
     role: '',
     overview: null,
     cameraKey: '',
+    listKey: '',
     previewUrls: {},
     previewBusy: {},
     previewWaiting: {},
@@ -104,7 +105,9 @@
 
   function snapshotSrc(card) {
     if (!card || !card.snapshot_url) { return ''; }
-    return card.snapshot_url + '?t=' + Date.now();
+    // Event snapshots are immutable, so the same URL can stay in the browser
+    // cache across list refreshes (no cache-busting query).
+    return card.snapshot_url;
   }
 
   function makeThumb(card) {
@@ -194,7 +197,18 @@
       state.cameraKey = key;
       clear(grid);
       if (cameras.length === 0) {
-        grid.appendChild(el('div', 'live-empty', 'No cameras configured yet. Open the Console to add your first camera.'));
+        var empty = el('div', 'live-empty');
+        empty.appendChild(el('div', 'live-empty-title', 'No cameras set up yet'));
+        empty.appendChild(el('div', 'live-empty-sub',
+          state.role === 'admin'
+            ? 'Add your first camera and choose what to watch in five simple steps.'
+            : 'Ask an administrator to add a camera in Guided Setup.'));
+        if (state.role === 'admin') {
+          var setupLink = el('a', 'btn primary', 'Open Guided Setup');
+          setupLink.href = '/#setup';
+          empty.appendChild(setupLink);
+        }
+        grid.appendChild(empty);
         return;
       }
       cameras.forEach(function (camera) { grid.appendChild(makeCameraTile(camera)); });
@@ -254,6 +268,7 @@
   }
 
   function pollPreviews() {
+    if (document.hidden) { return; }
     var overview = state.overview;
     if (!overview) { return; }
     (overview.camera_list || []).forEach(function (camera) { pollPreview(camera); });
@@ -286,6 +301,17 @@
   function renderLists(overview) {
     var alerts = overview.alerts || [];
     $('live-alert-count').textContent = String(alerts.length);
+    // Only rebuild the lists when something actually changed: rebuilding every
+    // poll re-created every thumbnail and made the live page feel heavy.
+    var recent = overview.recent_events || [];
+    var keyParts = { a: [], r: [] };
+    ['event_id', 'title', 'subtitle', 'detected', 'severity', 'operator_status', 'event_state', 'started_at_utc', 'has_snapshot'].forEach(function (field) {
+      keyParts.a.push(alerts.map(function (item) { return item ? item[field] : null; }));
+      keyParts.r.push(recent.map(function (item) { return item ? item[field] : null; }));
+    });
+    var listKey = JSON.stringify(keyParts);
+    if (listKey === state.listKey) { return; }
+    state.listKey = listKey;
     var alertBox = $('live-active-alerts');
     clear(alertBox);
     if (alerts.length === 0) {
@@ -295,7 +321,6 @@
     }
     var recentBox = $('live-recent');
     clear(recentBox);
-    var recent = overview.recent_events || [];
     if (recent.length === 0) {
       recentBox.appendChild(el('div', 'live-quiet', 'No activity yet.'));
     } else {
@@ -304,6 +329,7 @@
   }
 
   async function refreshOverview() {
+    if (document.hidden) { return; }
     try {
       var overview = await getJson('/api/live/overview');
       state.overview = overview;
@@ -567,7 +593,7 @@
     state.clockTimer = setInterval(updateClock, 1000);
     await refreshOverview();
     state.overviewTimer = setInterval(refreshOverview, 2500);
-    state.previewTimer = setInterval(pollPreviews, 700);
+    state.previewTimer = setInterval(pollPreviews, 1000);
     var match = /(?:^|[#&])event=([^&]+)/.exec(window.location.hash || '');
     if (match) { openEvent(decodeURIComponent(match[1])); }
   }

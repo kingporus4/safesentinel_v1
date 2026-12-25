@@ -8,13 +8,13 @@
   var ROLE_RANK = { viewer: 0, operator: 1, admin: 2 };
 
   var PAGES = [
+    { id: 'setup', title: 'Guided setup', min: 'admin', group: 'Start here', render: function (el) { return window.SSWizard ? window.SSWizard.render(el) : null; } },
     { id: 'live', title: 'Live Overview', min: 'viewer', group: 'Live & alerts', action: function () { window.location.href = '/live'; } },
     { id: 'events', title: 'Alerts & events', min: 'viewer', group: 'Live & alerts', render: renderEvents },
     { id: 'dashboard', title: 'Console overview', min: 'viewer', group: 'Live & alerts', render: renderDashboard },
     { id: 'cameras', title: 'Cameras & health', min: 'viewer', group: 'Live & alerts', render: renderCamerasMonitor },
     { id: 'preview', title: 'Live preview', min: 'viewer', group: 'Live & alerts', render: renderPreview },
     { id: 'baseline', title: 'Baseline learning', min: 'viewer', group: 'Live & alerts', render: renderBaseline },
-    { id: 'setup', title: 'Guided setup', min: 'admin', group: 'Technical console', render: function (el) { return window.SSWizard ? window.SSWizard.render(el) : null; } },
     { id: 'zones', title: 'Zones, masks & rules', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderZonesPage(el); } },
     { id: 'config-cameras', title: 'Cameras & streams', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderConfigCameras(el); } },
     { id: 'schedules', title: 'Schedules', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderSchedulesPage(el); } },
@@ -293,9 +293,10 @@
     $('login-error').classList.add('hidden');
     try {
       var login = await api('POST', '/api/auth/login', { username: username, password: password }, { noCsrf: true });
-      if (login.user && login.user.role === 'operator') { window.location.href = '/guard'; return; }
+      var role = login.user && login.user.role;
+      if (role === 'operator') { window.location.href = '/guard'; return; }
       await enterApp(await api('GET', '/api/auth/me'));
-      window.location.href = '/live';
+      if (role === 'viewer') { window.location.href = '/live'; }
     } catch (err) {
       showFormError('login-error', err.message || 'Sign in failed');
     }
@@ -332,7 +333,7 @@
     updateTopbarVersion();
     var initial = (window.location.hash || '').replace(/^#\/?/, '');
     var page = PAGES.filter(function (p) { return p.id === initial; })[0];
-    if (!page || !can(page.min) || page.action) { initial = 'dashboard'; }
+    if (!page || !can(page.min) || page.action) { initial = can('admin') ? 'setup' : 'dashboard'; }
     await navigate(initial, { hash: false });
   }
 
@@ -374,8 +375,8 @@
     opts = opts || {};
     var page = PAGES.filter(function (p) { return p.id === pageId; })[0];
     if (!page || page.action || !can(page.min)) {
-      page = PAGES[0];
-      pageId = page.id;
+      pageId = can('admin') ? 'setup' : 'dashboard';
+      page = PAGES.filter(function (p) { return p.id === pageId; })[0] || PAGES[0];
     }
     if (state.pageCleanup) { try { state.pageCleanup(); } catch (err) { /* ignore */ } state.pageCleanup = null; }
     closeModal();

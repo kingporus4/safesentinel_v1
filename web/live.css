@@ -146,6 +146,10 @@ body[data-live-page] { background: #09090b; }
   border-radius: 10px;
 }
 
+.live-empty-title { font-size: 14px; font-weight: 600; color: #f1f5f9; margin-bottom: 4px; }
+.live-empty-sub { color: #8a9bb0; font-size: 12.5px; margin-bottom: 14px; line-height: 1.5; }
+.live-empty .btn { text-decoration: none; }
+
 /* Event detail modal */
 .live-modal-backdrop { position: fixed; inset: 0; z-index: 9000; background: rgba(0, 0, 0, 0.7); display: flex; align-items: center; justify-content: center; padding: 20px; animation: ss-fade 0.14s ease; }
 .live-modal { width: min(1040px, 100%); max-height: 94vh; overflow-y: auto; background: #18181b; border: 1px solid #3a3a44; border-radius: 12px; box-shadow: 0 28px 80px rgba(0, 0, 0, 0.7); padding: 20px; animation: ss-rise 0.16s ease; }

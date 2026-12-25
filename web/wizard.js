@@ -239,7 +239,8 @@
       '    <span class="wiz-footer-spacer"></span>' +
       '    <a class="btn ghost small" href="#dashboard" data-wiz-skip>Skip to advanced</a>' +
       (W.step < STEPS.length - 1
-        ? '<button type="button" class="btn primary" id="wiz-next">Next</button>'
+        ? '<button type="button" class="btn primary" id="wiz-next">' +
+        (W.step === 0 && (!W.camera.tested || !W.camera.snapshotUrl) ? 'Test stream &amp; continue' : 'Next') + '</button>'
         : '<button type="button" class="btn primary" id="wiz-apply"' + (W.busy ? ' disabled' : '') + '>' + (W.busy ? 'Applying…' : 'Start watching') + '</button>') +
       '  </div>' +
       '</div>';
@@ -282,6 +283,18 @@
     setError('');
     try {
       if (W.step === 0) {
+        // One-click flow: pressing Next tests the stream automatically if the
+        // user hasn't pressed "Test stream" yet, then advances on success.
+        if (!W.camera.tested || !W.camera.snapshotUrl) {
+          var nextBtn = $('wiz-next');
+          if (nextBtn) { nextBtn.disabled = true; nextBtn.textContent = 'Testing stream…'; }
+          try {
+            await testCameraStream();
+          } finally {
+            if (nextBtn) { nextBtn.disabled = false; nextBtn.textContent = 'Next'; }
+          }
+          if (!W.camera.tested || !W.camera.snapshotUrl) { return; }
+        }
         if (!validateCameraStep()) { return; }
       } else if (W.step === 1) {
         if (!validateAreaStep()) { return; }
@@ -466,7 +479,7 @@
       '  </div>' +
       '  <div class="wiz-test-row">' +
       '    <button type="button" class="btn primary" id="wiz-test-stream">Test stream</button>' +
-      '    <span id="wiz-test-status" class="muted small">' + (W.camera.tested ? 'Stream tested. Picture looks good.' : 'Not tested yet.') + '</span>' +
+      '    <span id="wiz-test-status" class="muted small">' + (W.camera.tested ? 'Stream tested. Picture looks good.' : 'Press Next to test the stream automatically, or test it now.') + '</span>' +
       '  </div>' +
       '  <div class="wiz-preview-box' + (W.camera.snapshotUrl ? '' : ' empty') + '" id="wiz-preview-box">' +
            (W.camera.snapshotUrl ? '<img id="wiz-preview-img" alt="Stream test picture" src="' + W.camera.snapshotUrl + '">' : '<span class="muted">The test picture will appear here.</span>') +
@@ -523,6 +536,8 @@
       }
       W.camera.tested = true;
       status.textContent = 'Stream tested. Picture looks good.';
+      var nextButton = $('wiz-next');
+      if (nextButton && W.step === 0) { nextButton.textContent = 'Next'; }
       box.classList.remove('empty');
       box.innerHTML = '<img id="wiz-preview-img" alt="Stream test picture" src="' + W.camera.snapshotUrl + '">';
     } catch (err) {

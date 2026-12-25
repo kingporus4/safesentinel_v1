@@ -35,8 +35,9 @@ committed), 2026-12-25. Automated tests: 567/568 passed, 2 RTSP skipped
 
 - [x] First-run setup form (fields, mismatched password error, success →
       Guided Setup).
-- [x] Login form → admin lands on simple **Live Overview**; operator lands on
-      **Guard Co-Pilot**; viewer read-only (RBAC covered by API tests).
+- [x] Login form → admin lands directly on **Guided Setup** (first thing,
+      "Start here"); operator lands on **Guard Co-Pilot**; viewer lands on the
+      simple **Live Overview** (read-only; RBAC covered by API tests).
 - [x] Wrong password message, lockout behavior (API tests) and no user
       enumeration (dummy hash).
 - [x] Sign out from Console, Live Overview and Guard returns to Sign in.
@@ -48,8 +49,9 @@ committed), 2026-12-25. Automated tests: 567/568 passed, 2 RTSP skipped
 
 ## 3. Navigation and information architecture
 
-- [x] Sidebar groups: **Live & alerts**, **Technical console**, **System**;
-      every item opens the right page with title + subtitle.
+- [x] Sidebar groups: **Start here** (Guided setup first), **Live & alerts**,
+      **Technical console**, **System**; every item opens the right page with
+      title + subtitle. Admin Console with no hash also defaults to Guided setup.
 - [x] "Open live view" shortcut opens the simple client Live Overview.
 - [x] Live Overview header shows **Console** for admins, **Guard mode** for
       operators.
@@ -62,7 +64,8 @@ committed), 2026-12-25. Automated tests: 567/568 passed, 2 RTSP skipped
 - [x] Camera card shows state (streaming), FPS, reconnects, last error.
 - [x] Snapshot button captures a JPEG and opens the modal; Test new URL modal
       validates empty input and opens/closes cleanly.
-- [x] Test stream from Guided Setup captures a picture and reports "looks good".
+- [x] Test stream from Guided Setup captures a picture and reports "looks good";
+      auto-test on Next advances to step 2 in ~0.4 s for a working stream.
 - [x] Recorded-file source loops; camera streaming state appears in UI.
 - [ ] Real RTSP camera (TCP + UDP, reconnect, bad credentials) on site
       hardware (manual / `media_rtsp_rig_test` when rig enabled).
@@ -71,7 +74,9 @@ committed), 2026-12-25. Automated tests: 567/568 passed, 2 RTSP skipped
 
 ## 5. Guided Setup
 
-- [x] Step 1 Connect stream: stream test required before Next; clear error.
+- [x] Step 1 Connect stream: button reads "Test stream & continue" and tests
+      the stream automatically when clicked, then advances; clear error if the
+      stream cannot be opened; "Test stream" can still be run manually.
 - [x] Step 2 Draw area: canvas handles clicks; "Whole view" / draw area /
       undo / clear available; requires at least one valid area.
 - [x] Step 3 What to watch: class-agnostic default, presets, validation.
@@ -93,6 +98,9 @@ committed), 2026-12-25. Automated tests: 567/568 passed, 2 RTSP skipped
 - [x] Save draft, Validate (valid report), Apply changes (version bump,
       hot reload), Discard draft with confirm.
 - [x] Advanced JSON loads the draft, reload button restores effective config.
+- [x] Config apply persists the effective document back to the `--config` file
+      (verified); use a copied config path for test data dirs so tests never
+      rewrite the shipped/user config.
 
 ## 7. Detection, tracking and rule engine
 
@@ -308,9 +316,11 @@ CDP, plus the real desktop window on Windows 10 19045):
 
 1. Fresh data dir setup → admin creation → Guided Setup full 5-step flow →
    "You are watching" success → config applied (version bumped).
-2. Login as admin → lands on `/live` → acknowledged an alert from the modal →
-   sound toggle → Console link → all 13 console pages clicked via real nav
-   buttons → zero JS exceptions.
+2. Login as admin → lands on Guided Setup (“Start here”) → “Test stream &
+   continue” auto-tests and advances to step 2 in ~0.4 s → operator flow lands
+   on `/guard`; viewer flow lands on `/live`; Live Overview acknowledged an
+   alert from the modal → sound toggle → Console link → all console pages
+   clicked via real nav buttons → zero JS exceptions.
 3. Events: filter high (50 rows; all events are high in clip) and filter low
    (0 rows after fix), row select shows detail scrolled into view, save verdict
    toast "Verdict saved".
@@ -356,6 +366,10 @@ CDP, plus the real desktop window on Windows 10 19045):
 | 8 | First-run setup redirected admin to `/live` skipping Guided Setup | setup now stays in console on `#setup` |
 | 9 | Flaky `RetriesAuthFailureAfterSlowDelay` under parallel ctest | deadline-based wait instead of fixed 6-iteration loop |
 | 10 | `/favicon.ico` 404 noise in browser console | served SVG favicon linked from all pages |
+| 11 | Admin login landed on Live Overview instead of the first-run Guided Setup; wizard Next dead-ended until “Test stream” was clicked separately | Guided Setup is now the admin landing page and first “Start here” nav item; Next auto-tests the stream (“Test stream & continue”) |
+| 12 | Live page rebuilt all alert lists/thumbnails every 2.5 s with cache-busted snapshot URLs (jank on low-end CPU) | list rebuild gated by data key, immutable thumbnails cached, previews 1 s, polling paused when hidden |
+| 13 | Embedded demo profile saturated CPU (3 fps @ 1280×720 + 5 fps evidence) on the target i5, making buttons laggy | clip profile lightened to 2 fps @ 960×540 + 4 fps evidence (257% → ~122% of one core); live page work reduced |
+| 14 | Test applies against `configs/my-clip.json` rewrote it with test artifacts (E2E Site, audit webhook, test zone/rule) | cleaned config restored and re-validated; tests must use a copied config path |
 
 ### Environment note (not a product defect)
 
