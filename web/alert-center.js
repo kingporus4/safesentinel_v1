@@ -310,8 +310,12 @@
     return !auth.classList.contains('hidden') || !app || app.classList.contains('hidden');
   }
 
+  function wizardPageActive() {
+    return !!(window.SS && window.SS.state && window.SS.state.activePage === 'setup');
+  }
+
   async function poll() {
-    if (authScreenVisible()) {
+    if (authScreenVisible() || wizardPageActive()) {
       state.meLoaded = false;
       state.csrf = '';
       state.role = '';

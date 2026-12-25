@@ -214,6 +214,21 @@
         }
       });
     }
+    if (!W.keysBound) {
+      W.keysBound = true;
+      document.addEventListener('keydown', function (event) {
+        if (W.step !== 1 || !$('wiz-canvas')) { return; }
+        if (event.key === 'Escape' && (W.editor.pending.length > 0 || W.editor.arrowStart)) {
+          W.editor.pending = [];
+          W.editor.arrowStart = null;
+          W.editor.hover = null;
+          W.editor.tool = 'select';
+          syncZonePanel();
+          drawCanvas();
+          hint('Drawing cancelled.');
+        }
+      });
+    }
     renderShell();
   }
 
@@ -297,6 +312,16 @@
         }
         if (!validateCameraStep()) { return; }
       } else if (W.step === 1) {
+        if (W.editor.tool === 'polygon' && W.editor.pending.length >= 3) {
+          finishPendingPolygon();
+          if (W.editor.pending.length > 0) {
+            setError('Finish or clear the shape you are drawing, then click Next.');
+            return;
+          }
+        } else if (W.editor.pending.length > 0) {
+          setError('Place at least 3 corners to finish the area, or press Esc to cancel the current outline.');
+          return;
+        }
         if (!validateAreaStep()) { return; }
       } else if (W.step === 2) {
         if (!validateMomentStep()) { return; }
@@ -554,6 +579,12 @@
   // Step 2: work area canvas editor
   // -------------------------------------------------------------------------
   function renderAreaStep(body) {
+    var initialZone = activeZone();
+    if (!initialZone || !Array.isArray(initialZone.polygon) || initialZone.polygon.length === 0) {
+      // No outline yet: start in drawing mode so the very first click on the
+      // picture places a corner (no extra toolbar click needed).
+      W.editor.tool = 'polygon';
+    }
     var zoneOptions = W.zones.map(function (zone, index) {
       return '<option value="' + index + '"' + (index === W.activeZone ? ' selected' : '') + '>' + esc(zone.name || ('Area ' + (index + 1))) + '</option>';
     }).join('');
@@ -561,7 +592,7 @@
     body.innerHTML =
       '<div class="wiz-area-layout">' +
       '  <div class="wiz-card wiz-canvas-card">' +
-      '    <div class="wiz-card-head"><h2>Draw the area to watch</h2><p class="muted">This is your <strong>wrong place</strong>. Click “Draw area” and put corners around the space to watch, or drag a box. Drag corners to fine-tune.</p></div>' +
+      '    <div class="wiz-card-head"><h2>Draw the area to watch</h2><p class="muted">This is your <strong>wrong place</strong>. Click around the space you want to watch on the picture, drag a box, or choose Whole view. Drag any corner to fine-tune.</p></div>' +
       '    <div class="wiz-canvas-toolbar">' +
       '      <button type="button" class="btn small" data-wiz-tool="polygon">Draw area</button>' +
       '      <button type="button" class="btn small" data-wiz-tool="rect">Draw box</button>' +
@@ -616,19 +647,23 @@
     });
     $('wiz-finish-poly').addEventListener('click', finishPendingPolygon);
     $('wiz-undo').addEventListener('click', function () {
-      if (W.editor.undo.length === 0) { return; }
+      if (W.editor.undo.length === 0) { hint('Nothing to undo.'); return; }
       W.editor.redo.push(JSON.stringify(W.zones));
       W.zones = JSON.parse(W.editor.undo.pop());
       if (W.activeZone >= W.zones.length) { W.activeZone = Math.max(0, W.zones.length - 1); }
+      W.editor.pending = [];
       syncZonePanel();
       drawCanvas();
+      hint('Undone.');
     });
     $('wiz-redo').addEventListener('click', function () {
-      if (W.editor.redo.length === 0) { return; }
+      if (W.editor.redo.length === 0) { hint('Nothing to redo.'); return; }
       W.editor.undo.push(JSON.stringify(W.zones));
       W.zones = JSON.parse(W.editor.redo.pop());
+      W.editor.pending = [];
       syncZonePanel();
       drawCanvas();
+      hint('Redone.');
     });
     $('wiz-clear').addEventListener('click', function () {
       var zone = activeZone();
@@ -650,27 +685,42 @@
         W.editor.tool = 'select';
         syncZonePanel();
         drawCanvas();
+        var zone = activeZone();
+        hint(zone && zone.polygon && zone.polygon.length >= 3
+          ? 'Drag corners to adjust. Drag an edge dot to add a corner, right-click a corner to remove it.'
+          : 'Click “Draw area” and place corners around the space to watch.');
       }
     });
     $('wiz-zone-name').addEventListener('input', function () {
       var zone = activeZone();
-      if (zone) { zone.name = this.value; }
+      if (!zone) { return; }
+      zone.name = this.value;
+      var select = $('wiz-zone-select');
+      if (select && select.options[W.activeZone]) {
+        select.options[W.activeZone].text = this.value || ('Area ' + (W.activeZone + 1));
+      }
+      drawCanvas();
     });
     $('wiz-add-area').addEventListener('click', function () {
       pushUndo();
       W.activeZone = -1;
       ensureZone();
+      W.editor.pending = [];
+      W.editor.tool = 'polygon';
       syncZonePanel();
       drawCanvas();
-      hint('New area added. Use “Draw area” or “Whole view”.');
+      hint('Draw around the new area: click its corners on the picture, then double-click or click “Finish shape”.');
     });
     $('wiz-delete-area').addEventListener('click', function () {
-      if (W.zones.length <= 1) { return; }
+      if (W.zones.length <= 1) { hint('Keep at least one area.'); return; }
       pushUndo();
       W.zones.splice(W.activeZone, 1);
       W.activeZone = Math.max(0, Math.min(W.activeZone, W.zones.length - 1));
+      W.editor.pending = [];
+      W.editor.tool = 'select';
       syncZonePanel();
       drawCanvas();
+      hint('Area removed.');
     });
     bindCanvasEvents();
   }
@@ -695,13 +745,16 @@
   function setTool(tool) {
     W.editor.tool = tool;
     W.editor.pending = [];
+    W.editor.hover = null;
     W.editor.rectStart = null;
     W.editor.rectPreview = null;
     W.editor.arrowStart = null;
     W.editor.drag = null;
+    var canvas = $('wiz-canvas');
+    if (canvas) { canvas.style.cursor = tool === 'select' ? 'default' : 'crosshair'; }
     syncZonePanel();
     drawCanvas();
-    if (tool === 'polygon') { hint('Click on the picture to place corners around the area. Double-click or click “Finish shape”.'); }
+    if (tool === 'polygon') { hint('Click on the picture to place corners around the space to watch. Click the first corner again, double-click, or press “Finish shape” to complete the outline.'); }
     else if (tool === 'rect') { hint('Press and drag on the picture to draw a rectangle.'); }
     else if (tool === 'arrow') { hint('Click where allowed movement starts, then click where it goes (one arrow per area).'); }
     else { hint('Drag corners to adjust. Drag an edge dot to add a corner, right-click a corner to remove it.'); }
@@ -800,6 +853,16 @@
     setCanvasView();
     drawCanvas();
     syncZonePanel();
+    var currentZone = activeZone();
+    var canvasNode = $('wiz-canvas');
+    if (canvasNode) { canvasNode.style.cursor = W.editor.tool === 'select' ? 'default' : 'crosshair'; }
+    if (W.editor.tool === 'polygon') {
+      hint('Click on the picture to place corners around the space to watch. Click the first corner again, double-click, or press “Finish shape” when done.');
+    } else if (currentZone && currentZone.polygon && currentZone.polygon.length >= 3) {
+      hint('Drag corners to adjust. Drag an edge dot to add a corner, right-click a corner to remove it.');
+    } else {
+      hint('Click “Draw area” and place corners on the picture, or choose “Whole view”.');
+    }
   }
 
   function toCanvasPoint(nx, ny) {
@@ -811,6 +874,9 @@
     var canvas = $('wiz-canvas');
     var rect = canvas.getBoundingClientRect();
     var view = W.editor.view;
+    if (!view || !view.w || !view.h) {
+      return { x: 0, y: 0, inside: false, clampedX: 0, clampedY: 0 };
+    }
     var x = (event.clientX - rect.left - view.x) / view.w;
     var y = (event.clientY - rect.top - view.y) / view.h;
     return { x, y, inside: x >= -0.02 && x <= 1.02 && y >= -0.02 && y <= 1.02,
@@ -902,18 +968,20 @@
       });
       var hover = W.editor.hover;
       if (hover) { var hp = toCanvasPoint(hover[0], hover[1]); ctx.lineTo(hp.x, hp.y); }
-      ctx.strokeStyle = '#37c978';
+      ctx.strokeStyle = '#3ecf8e';
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
       ctx.stroke();
       ctx.setLineDash([]);
-      pending.forEach(function (point) {
+      pending.forEach(function (point, index) {
         var p = toCanvasPoint(point[0], point[1]);
+        var closable = index === 0 && pending.length >= 3;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
-        ctx.fillStyle = '#37c978';
+        ctx.arc(p.x, p.y, closable ? 9 : 6, 0, Math.PI * 2);
+        ctx.fillStyle = closable ? '#8bf3c8' : '#3ecf8e';
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = closable ? 2.5 : 1.5;
         ctx.stroke();
       });
     }
@@ -930,7 +998,7 @@
       ctx.setLineDash([]);
     }
     if (W.editor.arrowStart) {
-      drawArrow(ctx, W.editor.arrowStart, W.editor.arrowStart, '#f0b429');
+      drawArrow(ctx, W.editor.arrowStart, W.editor.hover || W.editor.arrowStart, '#fbbf24');
     }
   }
 
@@ -962,19 +1030,34 @@
   }
 
   function finishPendingPolygon() {
-    if (W.editor.pending.length < 3) {
+    var pending = W.editor.pending;
+    if (pending.length < 3) {
       hint('Place at least 3 corners, then finish the shape.');
-      return;
+      return false;
+    }
+    var rounded = pending.map(function (p) {
+      return [Math.round(p[0] * 10000) / 10000, Math.round(p[1] * 10000) / 10000];
+    });
+    if (zoneSelfIntersects(rounded)) {
+      hint('The outline crosses itself. Remove a corner (or Clear) and draw the corners in order around the edge.');
+      return false;
+    }
+    if (Math.abs(polygonArea(rounded)) < 0.0005) {
+      hint('That area is too small. Place corners around a larger space.');
+      return false;
     }
     pushUndo();
     var zone = ensureZone();
-    zone.polygon = W.editor.pending.map(function (p) { return [Math.round(p[0] * 10000) / 10000, Math.round(p[1] * 10000) / 10000]; });
+    zone.polygon = rounded;
     W.editor.pending = [];
     W.editor.hover = null;
     W.editor.tool = 'select';
+    var canvas = $('wiz-canvas');
+    if (canvas) { canvas.style.cursor = 'default'; }
     syncZonePanel();
     drawCanvas();
     hint('Area saved. Drag corners to adjust, or click Next.');
+    return true;
   }
 
   function hitVertex(point) {
@@ -1000,7 +1083,6 @@
   function bindCanvasEvents() {
     var canvas = $('wiz-canvas');
     if (!canvas) { return; }
-    var lastTap = 0;
     canvas.addEventListener('contextmenu', function (event) {
       event.preventDefault();
       var zone = activeZone();
@@ -1027,28 +1109,37 @@
         return;
       }
       if (W.editor.tool === 'polygon') {
-        var now = Date.now();
-        if (W.editor.pending.length >= 3 && now - lastTap < 320) {
-          lastTap = 0;
-          finishPendingPolygon();
-          return;
+        var pending = W.editor.pending;
+        if (pending.length >= 3) {
+          var first = toCanvasPoint(pending[0][0], pending[0][1]);
+          if (Math.hypot(first.x - point.x, first.y - point.y) <= 12) {
+            finishPendingPolygon();
+            return;
+          }
         }
-        W.editor.pending.push([n.clampedX, n.clampedY]);
+        pending.push([n.clampedX, n.clampedY]);
         W.editor.hover = [n.clampedX, n.clampedY];
-        if (W.editor.pending.length >= 3) { lastTap = now; }
         drawCanvas();
+        if (pending.length < 3) {
+          hint('Corner ' + pending.length + ' placed — place ' + (3 - pending.length) + ' more to outline the area.');
+        } else {
+          hint(pending.length + ' corners placed — click the first corner, double-click, or press “Finish shape” to complete.');
+        }
         return;
       }
       if (W.editor.tool === 'arrow') {
         if (!W.editor.arrowStart) {
           W.editor.arrowStart = [n.clampedX, n.clampedY];
+          W.editor.hover = [n.clampedX, n.clampedY];
           hint('Now click where the allowed direction ends.');
         } else {
           pushUndo();
           var zone = ensureZone();
           zone.direction = { from: W.editor.arrowStart, to: [n.clampedX, n.clampedY], tolerance_deg: 30 };
           W.editor.arrowStart = null;
+          W.editor.hover = null;
           W.editor.tool = 'select';
+          if (canvas) { canvas.style.cursor = 'default'; }
           syncZonePanel();
           hint('Allowed direction saved.');
         }
@@ -1087,14 +1178,8 @@
     });
     canvas.addEventListener('pointermove', function (event) {
       var n = eventToNormalized(event);
-      if (!n.inside) { W.editor.hover = null; return; }
       if (W.editor.tool === 'rect' && W.editor.rectStart) {
         W.editor.rectPreview = [W.editor.rectStart, [n.clampedX, n.clampedY]];
-        drawCanvas();
-        return;
-      }
-      if (W.editor.tool === 'polygon') {
-        W.editor.hover = [n.clampedX, n.clampedY];
         drawCanvas();
         return;
       }
@@ -1104,6 +1189,24 @@
           zone.polygon[W.editor.drag.index] = [Math.round(n.clampedX * 10000) / 10000, Math.round(n.clampedY * 10000) / 10000];
           drawCanvas();
         }
+        return;
+      }
+      if (!n.inside) {
+        if (W.editor.hover) {
+          W.editor.hover = null;
+          drawCanvas();
+        }
+        return;
+      }
+      if (W.editor.tool === 'polygon' || (W.editor.tool === 'arrow' && W.editor.arrowStart)) {
+        W.editor.hover = [n.clampedX, n.clampedY];
+        drawCanvas();
+      }
+    });
+    canvas.addEventListener('pointerleave', function () {
+      if (W.editor.hover && !W.editor.drag && !W.editor.rectStart) {
+        W.editor.hover = null;
+        drawCanvas();
       }
     });
     function endPointer(event) {
@@ -1134,9 +1237,20 @@
     canvas.addEventListener('pointerup', endPointer);
     canvas.addEventListener('pointercancel', endPointer);
     canvas.addEventListener('dblclick', function (event) {
-      if (W.editor.tool === 'polygon' && W.editor.pending.length >= 3) {
-        event.preventDefault();
+      if (W.editor.tool !== 'polygon') { return; }
+      event.preventDefault();
+      var pending = W.editor.pending;
+      // The second click of the double-click adds a near-duplicate corner;
+      // drop it before closing the outline.
+      if (pending.length >= 2) {
+        var a = pending[pending.length - 1];
+        var b = pending[pending.length - 2];
+        if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.03) { pending.pop(); }
+      }
+      if (pending.length >= 3) {
         finishPendingPolygon();
+      } else {
+        hint('Place at least 3 corners, then double-click or click “Finish shape”.');
       }
     });
   }

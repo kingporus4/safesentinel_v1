@@ -95,21 +95,25 @@ std::string banner_time(std::int64_t wall_ms, std::string_view timezone) {
 
 double default_disk_usage_ratio(const std::filesystem::path& data_dir) {
 #ifdef _WIN32
+  // Query the directory itself rather than its textual root: when the data
+  // directory is a junction or mount point, GetDiskFreeSpaceExW resolves it to
+  // the volume that actually stores the clips.
   std::error_code ec;
-  std::filesystem::path absolute = std::filesystem::weakly_canonical(data_dir, ec);
-  if (ec) {
-    absolute = std::filesystem::absolute(data_dir, ec);
-  }
-  std::filesystem::path root = absolute.root_path();
-  if (root.empty()) {
-    root = std::filesystem::current_path(ec).root_path();
+  std::filesystem::path target = std::filesystem::absolute(data_dir, ec);
+  if (ec || target.empty()) {
+    target = data_dir;
   }
   ULARGE_INTEGER free_available{};
   ULARGE_INTEGER total_bytes{};
   ULARGE_INTEGER total_free{};
-  if (GetDiskFreeSpaceExW(root.wstring().c_str(), &free_available, &total_bytes, &total_free) ==
-      0) {
-    return 0.0;
+  if (GetDiskFreeSpaceExW(target.wstring().c_str(), &free_available, &total_bytes,
+                          &total_free) == 0) {
+    const std::filesystem::path root = target.root_path();
+    if (root.empty() ||
+        GetDiskFreeSpaceExW(root.wstring().c_str(), &free_available, &total_bytes,
+                            &total_free) == 0) {
+      return 0.0;
+    }
   }
   if (total_bytes.QuadPart == 0) {
     return 0.0;

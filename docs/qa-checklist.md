@@ -54,7 +54,11 @@ committed), 2026-12-25. Automated tests: 567/568 passed, 2 RTSP skipped
       title + subtitle. Admin Console with no hash also defaults to Guided setup.
 - [x] "Open live view" shortcut opens the simple client Live Overview.
 - [x] Live Overview header shows **Console** for admins, **Guard mode** for
-      operators.
+      operators; empty state offers **Open Guided Setup** for admins.
+- [x] Before a watch is created: the clean demo profile keeps demo rules
+      disabled and alert popups / desktop notifications are suppressed while
+      the Guided Setup page is active (verified: 0 events / 0 alerts after
+      startup until setup is finished).
 - [x] Sidebar/topbar/sidebar footer work inside the desktop window below the
       36px integrated title bar (no overlap, no double scrollbars).
 - [x] Mobile/narrow layout (≤860px) collapses sidebar; auth hero hides ≤980px.
@@ -77,8 +81,14 @@ committed), 2026-12-25. Automated tests: 567/568 passed, 2 RTSP skipped
 - [x] Step 1 Connect stream: button reads "Test stream & continue" and tests
       the stream automatically when clicked, then advances; clear error if the
       stream cannot be opened; "Test stream" can still be run manually.
-- [x] Step 2 Draw area: canvas handles clicks; "Whole view" / draw area /
-      undo / clear available; requires at least one valid area.
+- [x] Step 2 Draw area: opens in drawing mode when the active area is empty;
+      live corner counter hints; click first corner / double-click / Finish shape
+      closes the outline (duplicate double-click corner removed); self-crossing
+      and tiny outlines rejected with a clear hint; drag corners, edge-dot
+      midpoint insert, right-click remove, Draw box drag (clamped at edges),
+      Allowed-direction arrow preview, undo/redo, Esc cancels a pending outline,
+      area name updates live on the canvas; Next auto-finishes a completed
+      pending outline; verified by real pointer events with zero JS errors.
 - [x] Step 3 What to watch: class-agnostic default, presets, validation.
 - [x] Step 4 When to watch: day/time presets, custom days/hours, summary.
 - [x] Step 5 Clip & start: 5–20s clip choice, on-screen popup toggle, review,
@@ -370,6 +380,10 @@ CDP, plus the real desktop window on Windows 10 19045):
 | 12 | Live page rebuilt all alert lists/thumbnails every 2.5 s with cache-busted snapshot URLs (jank on low-end CPU) | list rebuild gated by data key, immutable thumbnails cached, previews 1 s, polling paused when hidden |
 | 13 | Embedded demo profile saturated CPU (3 fps @ 1280×720 + 5 fps evidence) on the target i5, making buttons laggy | clip profile lightened to 2 fps @ 960×540 + 4 fps evidence (257% → ~122% of one core); live page work reduced |
 | 14 | Test applies against `configs/my-clip.json` rewrote it with test artifacts (E2E Site, audit webhook, test zone/rule) | cleaned config restored and re-validated; tests must use a copied config path |
+| 15 | Demo camera/rules produced alerts and popups before the user had set up a watch (4188 demo events / 1210 alerts accumulated) | clean clip profile disarms demo rules until Guided Setup creates a watch; demo event data cleared; alert center/popups/notifications silent while on Guided Setup |
+| 16 | Drawing tool felt unreliable: double-click to finish added a stray corner and overwrote the saved hint; drag/box stopped at image edge; no live guidance | canvas interaction rewritten: corner counter hints, first-corner close, duplicate-corner cleanup, clamped drag, Esc cancel, Next auto-finish, live area label, validation at finish |
+| 17 | Evidence disk-pressure ratio used the textual root drive, so a data dir on a junction/mount reported the wrong volume's usage | `GetDiskFreeSpaceExW` is called on the data directory itself (resolves junction/mount to the real clip volume); verified 83.9% on D: instead of 97.8% on F: |
+| 18 | Data dir on nearly full F: skipped clips and looked broken | `data-clip-desktop` moved to `D:\SafeSentinelData\data-clip-desktop` with an NTFS junction at the original path (transparent); clips now allowed |
 
 ### Environment note (not a product defect)
 
