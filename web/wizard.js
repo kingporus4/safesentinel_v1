@@ -190,6 +190,8 @@
   // Shell / navigation
   // -------------------------------------------------------------------------
   async function render(container) {
+    stopAreaPreview();
+    if (window.SS && window.SS.state) { window.SS.state.pageCleanup = stopAreaPreview; }
     W.container = container;
     W.error = '';
     W.success = false;
@@ -462,6 +464,7 @@
   function renderStep() {
     var body = $('wiz-body');
     if (!body) { return; }
+    if (W.step !== 1) { stopAreaPreview(); }
     if (W.success) { renderSuccess(body); return; }
     if (W.step === 0) { renderCameraStep(body); }
     else if (W.step === 1) { renderAreaStep(body); }
@@ -605,6 +608,7 @@
       '    </div>' +
       '    <div class="wiz-canvas-wrap"><canvas id="wiz-canvas"></canvas></div>' +
       '    <div id="wiz-canvas-hint" class="wiz-hint muted small">Click “Draw area” to start.</div>' +
+      '    <div id="wiz-preview-note" class="wiz-inline-note hidden" style="margin-top:6px">Live preview — coloured boxes show what the detector sees right now. Draw around the people or vehicles you want to watch.</div>' +
       '  </div>' +
       '  <aside class="wiz-card wiz-area-side">' +
       '    <div class="wiz-card-head"><h2>Your areas</h2><p class="muted">Give each area a short name your team will understand.</p></div>' +
@@ -835,6 +839,50 @@
     W.editor.view = { x: (width - drawW) / 2, y: (height - drawH) / 2, w: drawW, h: drawH, dpr: dpr };
   }
 
+  function stopAreaPreview() {
+    if (W.previewTimer) { clearInterval(W.previewTimer); W.previewTimer = null; }
+    if (W.previewBlobUrl) {
+      try { URL.revokeObjectURL(W.previewBlobUrl); } catch (err) { /* ignore */ }
+      W.previewBlobUrl = null;
+    }
+  }
+
+  async function refreshAreaPreview() {
+    if (W.step !== 1 || document.hidden || !$('wiz-canvas')) { return; }
+    if (!W.camera.id || !W.camera.tested) { return; }
+    try {
+      var result = await SS.api('GET', '/api/cameras/' + encodeURIComponent(W.camera.id) + '/preview.jpg', null, { blob: true });
+      var url = URL.createObjectURL(result.blob);
+      var img = new Image();
+      img.onload = function () {
+        if (W.step !== 1 || !$('wiz-canvas')) {
+          try { URL.revokeObjectURL(url); } catch (err) { /* ignore */ }
+          return;
+        }
+        W.editor.image = img;
+        if (W.previewBlobUrl) {
+          try { URL.revokeObjectURL(W.previewBlobUrl); } catch (err) { /* ignore */ }
+        }
+        W.previewBlobUrl = url;
+        var note = $('wiz-preview-note');
+        if (note) { note.classList.remove('hidden'); }
+        setCanvasView();
+        drawCanvas();
+      };
+      img.onerror = function () { try { URL.revokeObjectURL(url); } catch (err) { /* ignore */ } };
+      img.src = url;
+    } catch (err) {
+      /* preview not available yet (camera still starting) — keep the test snapshot */
+    }
+  }
+
+  function startAreaLivePreview() {
+    stopAreaPreview();
+    if (!W.camera.id || !W.camera.tested) { return; }
+    refreshAreaPreview();
+    W.previewTimer = setInterval(refreshAreaPreview, 1600);
+  }
+
   function initCanvas() {
     var canvas = $('wiz-canvas');
     if (!canvas) { return; }
@@ -843,6 +891,7 @@
     if (W.camera.snapshotUrl) {
       var img = new Image();
       img.onload = function () {
+        if (W.step !== 1 || !$('wiz-canvas')) { return; }
         W.editor.image = img;
         setCanvasView();
         drawCanvas();
@@ -863,6 +912,7 @@
     } else {
       hint('Click “Draw area” and place corners on the picture, or choose “Whole view”.');
     }
+    startAreaLivePreview();
   }
 
   function toCanvasPoint(nx, ny) {
