@@ -303,9 +303,29 @@
     state.order = state.order.filter(function (id) { return id !== eventId; });
   }
 
+  function authScreenVisible() {
+    var auth = document.getElementById('auth-screen');
+    if (!auth) { return false; }
+    var app = document.getElementById('app');
+    return !auth.classList.contains('hidden') || !app || app.classList.contains('hidden');
+  }
+
   async function poll() {
+    if (authScreenVisible()) {
+      state.meLoaded = false;
+      state.csrf = '';
+      state.role = '';
+      state.order.slice().forEach(function (id) { dismiss(id); });
+      return;
+    }
     try {
       var response = await fetch('/api/notifications', { credentials: 'same-origin' });
+      if (response.status === 401) {
+        state.meLoaded = false;
+        state.csrf = '';
+        state.role = '';
+        return;
+      }
       if (!response.ok) { return; }
       var data = await response.json();
       await loadMe();

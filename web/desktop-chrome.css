@@ -1,0 +1,65 @@
+/* Safe Sentinel — desktop window chrome (injected title bar for the native shell). */
+.ss-titlebar { display: none; }
+
+html.ss-desktop-window body { padding-top: 36px; }
+html.ss-desktop-window .ss-titlebar {
+  display: flex;
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 36px;
+  z-index: 2147483000;
+  background: #0c0c0f;
+  border-bottom: 1px solid #1d1d21;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  line-height: 1;
+}
+.ss-titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 0 12px;
+  height: 100%;
+  color: #a1a1aa;
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.ss-titlebar-brand svg { width: 14px; height: 14px; color: #3ecf8e; flex: none; }
+.ss-titlebar-drag { flex: 1; height: 100%; }
+.ss-titlebar-controls { display: flex; height: 100%; }
+.ss-win-btn {
+  width: 46px;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #a1a1aa;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+.ss-win-btn svg { width: 10px; height: 10px; display: block; }
+.ss-win-btn:hover { background: #1f1f24; color: #fafafa; }
+.ss-win-btn.ss-win-close:hover { background: #c42b1c; color: #ffffff; }
+.ss-win-btn.ss-win-close:active { background: #b3251a; }
+.ss-win-btn .icon-restore { display: none; }
+.ss-win-btn.is-maximized .icon-max { display: none; }
+.ss-win-btn.is-maximized .icon-restore { display: block; }
+
+html.ss-desktop-window .auth-screen { min-height: calc(100vh - 36px); }
+html.ss-desktop-window .app { min-height: calc(100vh - 36px); }
+html.ss-desktop-window .sidebar { top: 36px; height: calc(100vh - 36px); }
+html.ss-desktop-window .topbar { top: 36px; }
+html.ss-desktop-window .live-header { top: 36px; }
+html.ss-desktop-window .live-side { top: 106px; }
+html.ss-desktop-window .guard-header { top: 36px; }
+
+@media (max-width: 680px) {
+  .ss-titlebar-brand span { display: none; }
+  .ss-win-btn { width: 40px; }
+}

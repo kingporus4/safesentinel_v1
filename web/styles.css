@@ -536,6 +536,9 @@ tr.selected-row td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
   animation: ss-rise 0.16s ease;
 }
 .modal h2 { margin-top: 0; font-size: 17px; }
+.confirm-text { margin: 0; color: var(--text-2); font-size: 13.5px; line-height: 1.55; }
+.modal-actions { margin-top: 18px; justify-content: flex-end; }
+.modal label { margin-top: 14px; }
 .toast {
   position: fixed;
   right: 20px;

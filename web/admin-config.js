@@ -126,10 +126,11 @@
       for (var i = 0; i < list.length; i++) { if (list[i].id === editor.selected.id) { return list[i]; } }
       return null;
     }
-    function pushUndo() {
-      editor.undo.push(SS.clone(SS.state.draftDoc));
-      if (editor.undo.length > 25) { editor.undo.shift(); }
-    }
+  function pushUndo() {
+    editor.undo.push(SS.clone(SS.state.draftDoc));
+    if (editor.undo.length > 25) { editor.undo.shift(); }
+    if (SS && typeof SS.pushConfigUndo === 'function') { SS.pushConfigUndo(); }
+  }
 
     function setAspect() {
       var aspect = 16 / 9;
@@ -344,8 +345,8 @@
       }
       var deleteBtn = $id('ed-delete-zone');
       if (deleteBtn) {
-        deleteBtn.addEventListener('click', function () {
-          if (!zone || !window.confirm('Delete zone “' + (zone.name || zone.id) + '”? Rules referencing it will need updating.')) { return; }
+        deleteBtn.addEventListener('click', async function () {
+          if (!zone || !(await SS.confirmDialog('Delete zone “' + (zone.name || zone.id) + '”? Rules referencing it will need updating.', { title: 'Delete zone', okLabel: 'Delete zone', danger: true }))) { return; }
           pushUndo();
           var list = zones();
           list.splice(list.indexOf(zone), 1);
@@ -419,8 +420,8 @@
       }
       var deleteBtn = $id('ed-delete-mask');
       if (deleteBtn) {
-        deleteBtn.addEventListener('click', function () {
-          if (!mask || !window.confirm('Delete privacy mask “' + mask.id + '”?')) { return; }
+        deleteBtn.addEventListener('click', async function () {
+          if (!mask || !(await SS.confirmDialog('Delete privacy mask “' + mask.id + '”?', { title: 'Delete privacy mask', okLabel: 'Delete mask', danger: true }))) { return; }
           pushUndo();
           var list2 = masks();
           list2.splice(list2.indexOf(mask), 1);
@@ -640,9 +641,9 @@
           del.type = 'button';
           del.className = 'btn small danger';
           del.textContent = 'Delete';
-          del.addEventListener('click', function (event) {
+          del.addEventListener('click', async function (event) {
             event.stopPropagation();
-            if (!window.confirm('Delete rule “' + (list[index].name || list[index].id) + '”?')) { return; }
+            if (!(await SS.confirmDialog('Delete rule “' + (list[index].name || list[index].id) + '”?', { title: 'Delete rule', okLabel: 'Delete rule', danger: true }))) { return; }
             pushUndo();
             var list2 = rules();
             list2.splice(index, 1);
@@ -1015,10 +1016,10 @@
         });
       });
       body.querySelectorAll('[data-cam-delete]').forEach(function (button) {
-        button.addEventListener('click', function () {
+        button.addEventListener('click', async function () {
           var index = Number(button.dataset.camDelete);
           var cam = doc.cameras[index];
-          if (!cam || !window.confirm('Delete camera “' + (cam.name || cam.id) + '”? Its zones and rules will be removed too.')) { return; }
+          if (!cam || !(await SS.confirmDialog('Delete camera “' + (cam.name || cam.id) + '”? Its zones and rules will be removed too.', { title: 'Delete camera', okLabel: 'Delete camera', danger: true }))) { return; }
           SS.pushConfigUndo();
           doc.cameras.splice(index, 1);
           editorState = SS.state.configCameraDraft = null;
@@ -1141,9 +1142,9 @@
         });
       });
       body.querySelectorAll('[data-sch-delete]').forEach(function (button) {
-        button.addEventListener('click', function () {
+        button.addEventListener('click', async function () {
           var index = Number(button.dataset.schDelete);
-          if (!doc.schedules[index] || !window.confirm('Delete schedule “' + doc.schedules[index].id + '”?')) { return; }
+          if (!doc.schedules[index] || !(await SS.confirmDialog('Delete schedule “' + doc.schedules[index].id + '”?', { title: 'Delete schedule', okLabel: 'Delete schedule', danger: true }))) { return; }
           SS.pushConfigUndo();
           doc.schedules.splice(index, 1);
           editorState = SS.state.configScheduleDraft = null;
@@ -1312,9 +1313,9 @@
         });
       });
       body.querySelectorAll('[data-ch-delete]').forEach(function (button) {
-        button.addEventListener('click', function () {
+        button.addEventListener('click', async function () {
           var id = button.dataset.chDelete;
-          if (!window.confirm('Delete alert channel “' + id + '”?')) { return; }
+          if (!(await SS.confirmDialog('Delete alert channel “' + id + '”?', { title: 'Delete alert channel', okLabel: 'Delete channel', danger: true }))) { return; }
           SS.pushConfigUndo();
           delete doc.alert_channels[id];
           if (editorState && editorState.id === id) { editorState = SS.state.configChannelDraft = null; }

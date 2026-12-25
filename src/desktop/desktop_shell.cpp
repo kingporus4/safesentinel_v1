@@ -48,6 +48,9 @@ constexpr UINT kMsgWebviewFailed = WM_APP + 0x43;
 constexpr UINT kMsgProcessFailed = WM_APP + 0x44;
 constexpr UINT kMsgToggleKiosk = WM_APP + 0x45;
 constexpr UINT kMsgExitKiosk = WM_APP + 0x46;
+constexpr UINT kMsgWindowMinimize = WM_APP + 0x47;
+constexpr UINT kMsgWindowToggleMaximize = WM_APP + 0x48;
+constexpr UINT kMsgWindowDrag = WM_APP + 0x49;
 constexpr UINT kTrayIconId = 1;
 constexpr UINT kMenuOpen = 1;
 constexpr UINT kMenuGuard = 2;
@@ -473,7 +476,7 @@ class DesktopShell {
     wc.hIcon = icon_big_ != nullptr ? icon_big_ : LoadIconW(nullptr, IDI_APPLICATION);
     wc.hIconSm = icon_small_ != nullptr ? icon_small_ : wc.hIcon;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    background_brush_ = CreateSolidBrush(RGB(15, 20, 25));
+    background_brush_ = CreateSolidBrush(RGB(10, 10, 12));
     wc.hbrBackground = background_brush_;
     wc.lpszClassName = kWindowClassName;
     window_class_ = RegisterClassExW(&wc);
@@ -500,8 +503,8 @@ class DesktopShell {
     const UINT dpi = GetDpiForSystem();
     const int work_width = work.right - work.left;
     const int work_height = work.bottom - work.top;
-    const int width = std::min(scale_for_dpi(1440, dpi), work_width);
-    const int height = std::min(scale_for_dpi(900, dpi), work_height);
+    const int width = std::min(scale_for_dpi(1240, dpi), work_width);
+    const int height = std::min(scale_for_dpi(800, dpi), work_height);
     RECT rect{};
     rect.left = work.left + (work_width - width) / 2;
     rect.top = work.top + (work_height - height) / 2;
@@ -624,8 +627,8 @@ class DesktopShell {
     callbacks.new_window_requested = [this](const std::wstring& uri, bool user_initiated) {
       handle_new_window(uri, user_initiated);
     };
-    callbacks.web_message_received = [this](const std::string& message) {
-      handle_web_message(message);
+    callbacks.web_message_received = [this, hwnd](const std::string& message) {
+      handle_web_message(hwnd, message);
     };
     callbacks.process_failed = [hwnd](int kind) {
       PostMessageW(hwnd, kMsgProcessFailed, static_cast<WPARAM>(kind), 0);
@@ -663,7 +666,7 @@ class DesktopShell {
     raw->kiosk_saved_placement.length = sizeof(WINDOWPLACEMENT);
 
     RECT rect = default_window_rect();
-    bool maximized = false;
+    bool maximized = is_main;
     if (is_main) {
       int x = rect.left;
       int y = rect.top;
@@ -688,8 +691,12 @@ class DesktopShell {
       }
     }
 
+    // Frameless top-level window: the in-app title bar (web/desktop-chrome.css)
+    // replaces the native caption, while WS_THICKFRAME keeps native resize
+    // borders, snapping and DWM shadow.
+    const DWORD window_style = (WS_OVERLAPPEDWINDOW & ~WS_CAPTION) | WS_CLIPCHILDREN;
     const HWND hwnd = CreateWindowExW(
-        0, kWindowClassName, kAppTitle, WS_OVERLAPPEDWINDOW, rect.left, rect.top,
+        WS_EX_APPWINDOW, kWindowClassName, kAppTitle, window_style, rect.left, rect.top,
         rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, instance_, raw);
     if (hwnd == nullptr) {
       return nullptr;
@@ -716,6 +723,13 @@ class DesktopShell {
       return;
     }
     window->webview.navigate(window->initial_url);
+    // The window may have been resized (e.g. shown maximized) while WebView2
+    // was still initializing, so always re-apply the current client bounds.
+    RECT client{};
+    if (GetClientRect(hwnd, &client)) {
+      window->webview.set_bounds(client);
+      window->webview.notify_parent_window_position_changed();
+    }
     if (window->is_main) {
       show_setup_token_dialog_once(hwnd);
     }
@@ -758,6 +772,16 @@ class DesktopShell {
     if (window->is_main) {
       inject_setup_token(window);
     }
+    send_window_state(window);
+  }
+
+  void send_window_state(AppWindow* window) const {
+    if (window == nullptr || window->closing || !window->webview.ready()) {
+      return;
+    }
+    const bool maximized = IsZoomed(window->hwnd) != FALSE;
+    window->webview.post_web_message(
+        json{{"type", "window-state"}, {"maximized", maximized}}.dump());
   }
 
   void show_setup_token_dialog_once(HWND owner) {
@@ -851,17 +875,29 @@ class DesktopShell {
     }
   }
 
-  void handle_web_message(const std::string& text) {
+  void handle_web_message(HWND hwnd, const std::string& text) {
     try {
       const json message = json::parse(text);
       if (!message.is_object()) {
         return;
       }
-      if (message.value("type", std::string{}) == "notify") {
+      const std::string type = message.value("type", std::string{});
+      if (type == "notify") {
         notify_alert(message.value("event_id", std::string{}),
                      message.value("title", std::string{}),
                      message.value("camera", std::string{}),
                      message.value("severity", std::string{}));
+      } else if (type == "window-control") {
+        const std::string action = message.value("action", std::string{});
+        if (action == "minimize") {
+          PostMessageW(hwnd, kMsgWindowMinimize, 0, 0);
+        } else if (action == "toggle-maximize") {
+          PostMessageW(hwnd, kMsgWindowToggleMaximize, 0, 0);
+        } else if (action == "close") {
+          PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+      } else if (type == "window-drag") {
+        PostMessageW(hwnd, kMsgWindowDrag, 0, 0);
       }
     } catch (const std::exception&) {
       // Ignore malformed bridge messages.
@@ -1170,7 +1206,42 @@ class DesktopShell {
             window->webview.notify_parent_window_position_changed();
           }
         }
+        if (wparam == SIZE_MAXIMIZED || wparam == SIZE_RESTORED) {
+          send_window_state(window);
+        }
         return 0;
+      case WM_NCCALCSIZE:
+        if (wparam != FALSE) {
+          auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+          if (IsZoomed(window->hwnd)) {
+            // A maximized frameless window has off-screen thick-frame padding;
+            // pin the client area to the monitor work area so the app fills the
+            // screen edge to edge above the taskbar.
+            const HMONITOR monitor = MonitorFromWindow(window->hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO monitor_info{};
+            monitor_info.cbSize = sizeof(monitor_info);
+            if (monitor != nullptr && GetMonitorInfoW(monitor, &monitor_info)) {
+              params->rgrc[0] = monitor_info.rcWork;
+              return 0;
+            }
+          } else {
+            // Restored: keep invisible resize strips on the left, right and
+            // bottom, but start the client at the very top so the in-app title
+            // bar sits flush with the window edge.
+            RECT proposed = params->rgrc[0];
+            const UINT dpi = GetDpiForWindow(window->hwnd);
+            const int frame_x = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) +
+                                GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi);
+            const int frame_y = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) +
+                                GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi);
+            params->rgrc[0].left = proposed.left + frame_x;
+            params->rgrc[0].right = proposed.right - frame_x;
+            params->rgrc[0].bottom = proposed.bottom - frame_y;
+            params->rgrc[0].top = proposed.top;
+            return 0;
+          }
+        }
+        break;
       case WM_MOVE:
         if (!window->closing && window->webview.ready()) {
           window->webview.notify_parent_window_position_changed();
@@ -1230,6 +1301,16 @@ class DesktopShell {
         return 0;
       case kMsgExitKiosk:
         leave_kiosk(window);
+        return 0;
+      case kMsgWindowMinimize:
+        ShowWindow(window->hwnd, SW_MINIMIZE);
+        return 0;
+      case kMsgWindowToggleMaximize:
+        ShowWindow(window->hwnd, IsZoomed(window->hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+        return 0;
+      case kMsgWindowDrag:
+        ReleaseCapture();
+        SendMessageW(window->hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
         return 0;
       case kMsgWebviewFailed:
         on_webview_failed_deferred(window);

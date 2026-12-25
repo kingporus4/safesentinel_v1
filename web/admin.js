@@ -121,6 +121,74 @@
     return root;
   }
 
+  function confirmDialog(message, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      openModal('<h2>' + esc(opts.title || 'Please confirm') + '</h2>' +
+        '<p class="confirm-text">' + esc(message) + '</p>' +
+        '<div class="btn-row modal-actions"><button type="button" class="btn ghost" id="ss-confirm-cancel">' + esc(opts.cancelLabel || 'Cancel') + '</button>' +
+        '<button type="button" class="btn ' + (opts.danger ? 'danger' : 'primary') + '" id="ss-confirm-ok">' + esc(opts.okLabel || 'Confirm') + '</button></div>');
+      var settled = false;
+      function finish(value) {
+        if (settled) { return; }
+        settled = true;
+        document.removeEventListener('keydown', onKey);
+        var backdrop = $('modal-backdrop');
+        if (backdrop) { backdrop.removeEventListener('click', onBackdrop); }
+        closeModal();
+        resolve(value);
+      }
+      function onKey(event) { if (event.key === 'Escape') { finish(false); } }
+      function onBackdrop(event) { if (event.target === $('modal-backdrop')) { finish(false); } }
+      document.addEventListener('keydown', onKey);
+      var backdrop = $('modal-backdrop');
+      if (backdrop) {
+        var clone = backdrop.cloneNode(true);
+        backdrop.parentNode.replaceChild(clone, backdrop);
+        clone.addEventListener('click', onBackdrop);
+      }
+      $('ss-confirm-cancel').addEventListener('click', function () { finish(false); });
+      $('ss-confirm-ok').addEventListener('click', function () { finish(true); });
+      $('ss-confirm-ok').focus();
+    });
+  }
+
+  function promptDialog(message, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      openModal('<h2>' + esc(opts.title || 'Enter a value') + '</h2>' +
+        '<label>' + esc(message) + '<input id="ss-prompt-input" type="' + esc(opts.inputType || 'text') + '" value="' + esc(opts.value || '') + '" autocomplete="off"></label>' +
+        '<div class="btn-row modal-actions"><button type="button" class="btn ghost" id="ss-prompt-cancel">Cancel</button>' +
+        '<button type="button" class="btn primary" id="ss-prompt-ok">' + esc(opts.okLabel || 'Save') + '</button></div>');
+      var settled = false;
+      function finish(value) {
+        if (settled) { return; }
+        settled = true;
+        document.removeEventListener('keydown', onKey);
+        var backdrop = $('modal-backdrop');
+        if (backdrop) { backdrop.removeEventListener('click', onBackdrop); }
+        closeModal();
+        resolve(value);
+      }
+      function onKey(event) { if (event.key === 'Escape') { finish(null); } }
+      function onBackdrop(event) { if (event.target === $('modal-backdrop')) { finish(null); } }
+      document.addEventListener('keydown', onKey);
+      var backdrop = $('modal-backdrop');
+      if (backdrop) {
+        var clone = backdrop.cloneNode(true);
+        backdrop.parentNode.replaceChild(clone, backdrop);
+        clone.addEventListener('click', onBackdrop);
+      }
+      $('ss-prompt-cancel').addEventListener('click', function () { finish(null); });
+      $('ss-prompt-ok').addEventListener('click', function () { finish($('ss-prompt-input').value); });
+      $('ss-prompt-input').addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); finish($('ss-prompt-input').value); }
+      });
+      $('ss-prompt-input').focus();
+      $('ss-prompt-input').select();
+    });
+  }
+
   async function api(method, path, body, opts) {
     opts = opts || {};
     var headers = {};
@@ -213,8 +281,6 @@
       if (login.user.role === 'operator') { window.location.href = '/guard'; return; }
       if (login.user.role === 'admin') { window.location.hash = '#setup'; }
       await enterApp(await api('GET', '/api/auth/me'));
-      var role = login.user && login.user.role;
-      if (role === 'admin' || role === 'viewer') { window.location.href = '/live'; }
     } catch (err) {
       showFormError('setup-error', err.message || 'Setup failed');
     }
@@ -444,7 +510,7 @@
   }
 
   async function discardDraft() {
-    if (!window.confirm('Discard the saved draft and reload the effective configuration?')) { return; }
+    if (!(await confirmDialog('Discard the saved draft and reload the effective configuration?', { title: 'Discard draft', okLabel: 'Discard draft', danger: true }))) { return; }
     try {
       await api('DELETE', '/api/config/draft', {});
       await ensureConfigLoaded(true);
@@ -800,7 +866,7 @@
     var resetAll = $('bl-reset-all');
     if (resetAll) {
       resetAll.addEventListener('click', async function () {
-        if (!window.confirm('Reset all learned baseline data for every camera and zone? Profiles will start warming up again.')) {
+        if (!(await confirmDialog('Reset all learned baseline data for every camera and zone? Profiles will start warming up again.', { title: 'Reset baseline data', okLabel: 'Reset all', danger: true }))) {
           return;
         }
         resetAll.disabled = true;
@@ -820,7 +886,7 @@
         var cameraId = parts[0];
         var zoneId = parts[1];
         if (!cameraId || !zoneId) { return; }
-        if (!window.confirm('Reset baseline data for zone ' + zoneId + ' on camera ' + cameraId + '?')) {
+        if (!(await confirmDialog('Reset baseline data for zone ' + zoneId + ' on camera ' + cameraId + '?', { title: 'Reset zone baseline', okLabel: 'Reset zone', danger: true }))) {
           return;
         }
         button.disabled = true;
@@ -855,6 +921,7 @@
       '<div class="card hidden" id="ev-detail"><span class="muted">Select an event to see details and evidence.</span></div>';
 
     async function loadList() {
+      var f = state.events.filters;
       var params = new URLSearchParams();
       if (f.camera) { params.set('camera', f.camera); }
       if (f.severity) { params.set('severity', f.severity); }
@@ -1037,7 +1104,7 @@
       container.querySelectorAll('[data-user-pass]').forEach(function (button) {
         button.addEventListener('click', async function () {
           var id = button.dataset.userPass;
-          var password = window.prompt('New password (at least 10 characters):');
+          var password = await promptDialog('New password (at least 10 characters):', { title: 'Set password', inputType: 'password', okLabel: 'Update password' });
           if (!password) { return; }
           try {
             await api('PATCH', '/api/users/' + id, { password: password });
@@ -1049,7 +1116,7 @@
       container.querySelectorAll('[data-user-delete]').forEach(function (button) {
         button.addEventListener('click', async function () {
           var id = button.dataset.userDelete;
-          if (!window.confirm('Delete user ' + id + '? Their sessions will be revoked.')) { return; }
+          if (!(await confirmDialog('Delete user ' + id + '? Their sessions will be revoked.', { title: 'Delete user', okLabel: 'Delete user', danger: true }))) { return; }
           try {
             await api('DELETE', '/api/users/' + id);
             toast('User deleted');
@@ -1149,7 +1216,7 @@
         box.querySelectorAll('[data-rollback]').forEach(function (button) {
           button.addEventListener('click', async function () {
             var version = button.dataset.rollback;
-            if (!window.confirm('Roll back to configuration version ' + version + '? This creates a new version.')) { return; }
+            if (!(await confirmDialog('Roll back to configuration version ' + version + '? This creates a new version.', { title: 'Roll back configuration', okLabel: 'Roll back' }))) { return; }
             try {
               var result = await api('POST', '/api/config/rollback/' + version, {});
               toast('Rolled back — now at version ' + result.config_version);
@@ -1298,6 +1365,8 @@
     markDirty: markDirty,
     pushConfigUndo: pushConfigUndo,
     navigate: navigate,
+    confirmDialog: confirmDialog,
+    promptDialog: promptDialog,
     ensureConfigLoaded: ensureConfigLoaded,
     updateConfigToolbar: updateConfigToolbar
   };
