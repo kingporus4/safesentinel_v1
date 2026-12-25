@@ -1273,9 +1273,7 @@
         if (me.user && me.user.role === 'operator') { window.location.href = '/guard'; return; }
         await enterApp(me);
       } catch (err) {
-        if (err.status === 403) {
-          showAuth('login');
-        }
+        showAuth('login');
       }
     })();
   });
