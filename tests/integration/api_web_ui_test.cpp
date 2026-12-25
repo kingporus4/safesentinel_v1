@@ -102,6 +102,10 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
   EXPECT_NE(index.body.find("src=\"/alert-center.js\""), std::string::npos);
   EXPECT_NE(index.body.find("href=\"/alert-center.css\""), std::string::npos);
   EXPECT_NE(index.body.find("href=\"/wizard.css\""), std::string::npos);
+  EXPECT_NE(index.body.find("href=\"/desktop-chrome.css\""), std::string::npos);
+  EXPECT_NE(index.body.find("href=\"/favicon.svg\""), std::string::npos);
+  EXPECT_NE(live.body.find("href=\"/desktop-chrome.css\""), std::string::npos);
+  EXPECT_NE(guard.body.find("href=\"/desktop-chrome.css\""), std::string::npos);
 
   const Reply bridge = anonymous.get("/desktop-bridge.js", /*use_auth=*/false);
   ASSERT_EQ(bridge.status, 200) << bridge.body;
@@ -111,6 +115,8 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
   EXPECT_NE(bridge.body.find("notifyAlert"), std::string::npos);
   EXPECT_NE(bridge.body.find("'notify'"), std::string::npos);
   EXPECT_NE(bridge.body.find("event_id"), std::string::npos);
+  EXPECT_NE(bridge.body.find("window-control"), std::string::npos);
+  EXPECT_NE(bridge.body.find("ss-titlebar"), std::string::npos);
 
   const Reply guard_js = anonymous.get("/guard.js", /*use_auth=*/false);
   ASSERT_EQ(guard_js.status, 200) << guard_js.body;
@@ -129,13 +135,16 @@ TEST_F(ApiWebUiTest, ServesStaticAdminAndGuardAssetsWithoutExternalDependencies)
     EXPECT_EQ(script.body.find("href=\"http"), std::string::npos) << path;
     EXPECT_EQ(script.body.find("fetch(\"http"), std::string::npos) << path;
   }
-  for (const char* path : {"/styles.css", "/guard.css"}) {
+  for (const char* path : {"/styles.css", "/guard.css", "/desktop-chrome.css"}) {
     const Reply style = anonymous.get(path, /*use_auth=*/false);
     ASSERT_EQ(style.status, 200) << path;
     EXPECT_NE(style.header("Content-Type").find("text/css"), std::string::npos);
     EXPECT_EQ(style.body.find("url(http"), std::string::npos) << path;
     EXPECT_EQ(style.body.find("@import"), std::string::npos) << path;
   }
+  const Reply favicon = anonymous.get("/favicon.svg", /*use_auth=*/false);
+  ASSERT_EQ(favicon.status, 200) << favicon.body;
+  EXPECT_NE(favicon.header("Content-Type").find("svg"), std::string::npos);
 }
 
 TEST_F(ApiWebUiTest, ScriptsAvoidInlineHandlersAndDangerousPatterns) {
