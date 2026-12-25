@@ -15,8 +15,8 @@
 .ss-alert-card {
   position: relative;
   pointer-events: auto;
-  background: #15181c;
-  border: 1px solid #2e343c;
+  background: #18181b;
+  border: 1px solid #32323a;
   border-radius: 10px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62), 0 1px 2px rgba(0, 0, 0, 0.5);
   padding: 12px 12px 11px;
@@ -27,10 +27,10 @@
 }
 .ss-alert-card.show { opacity: 1; transform: translateY(0); }
 
-.ss-alert-card.severity-low { border-left: 2px solid #5a7896; }
-.ss-alert-card.severity-medium { border-left: 2px solid #8a7850; }
-.ss-alert-card.severity-high { border-left: 2px solid #9c7554; }
-.ss-alert-card.severity-critical { border-left: 2px solid #a85f5f; }
+.ss-alert-card.severity-low { border-left: 2px solid #60a5fa; }
+.ss-alert-card.severity-medium { border-left: 2px solid #fbbf24; }
+.ss-alert-card.severity-high { border-left: 2px solid #fb923c; }
+.ss-alert-card.severity-critical { border-left: 2px solid #f87171; }
 
 .ss-alert-close {
   position: absolute;
@@ -41,13 +41,13 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: #7d8590;
+  color: #8b8b94;
   font-size: 17px;
   line-height: 1;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
-.ss-alert-close:hover { background: #1f242a; color: #fff; }
+.ss-alert-close:hover { background: #26262c; color: #fff; }
 
 .ss-alert-top { display: flex; align-items: center; gap: 8px; padding-right: 24px; margin-bottom: 6px; }
 .ss-alert-severity {
@@ -59,18 +59,18 @@
   letter-spacing: 0.1em;
   padding: 1px 7px;
   border-radius: 99px;
-  background: rgba(195, 155, 85, 0.08);
-  color: #d0b681;
-  border: 1px solid rgba(195, 155, 85, 0.24);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fcd34d;
+  border: 1px solid rgba(251, 191, 36, 0.3);
 }
 .ss-alert-severity::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
-.severity-high .ss-alert-severity { background: rgba(200, 140, 90, 0.08); color: #cfab8a; border-color: rgba(200, 140, 90, 0.26); }
-.severity-critical .ss-alert-severity { background: rgba(200, 90, 90, 0.09); color: #d99a9a; border-color: rgba(200, 90, 90, 0.3); }
-.severity-low .ss-alert-severity { background: rgba(111, 156, 200, 0.07); color: #9dbbd7; border-color: rgba(111, 156, 200, 0.22); }
-.ss-alert-time { font-size: 11px; color: #6f7782; font-variant-numeric: tabular-nums; }
+.severity-high .ss-alert-severity { background: rgba(251, 146, 60, 0.1); color: #fdba74; border-color: rgba(251, 146, 60, 0.32); }
+.severity-critical .ss-alert-severity { background: rgba(248, 113, 113, 0.1); color: #fca5a5; border-color: rgba(248, 113, 113, 0.34); }
+.severity-low .ss-alert-severity { background: rgba(96, 165, 250, 0.09); color: #93c5fd; border-color: rgba(96, 165, 250, 0.28); }
+.ss-alert-time { font-size: 11px; color: #8b8b94; font-variant-numeric: tabular-nums; }
 
-.ss-alert-title { font-size: 14px; font-weight: 600; letter-spacing: -0.008em; line-height: 1.3; margin: 0; color: #f1f3f5; }
-.ss-alert-sub { font-size: 11.5px; color: #838b96; margin: 2px 0 9px; line-height: 1.4; }
+.ss-alert-title { font-size: 14px; font-weight: 600; letter-spacing: -0.008em; line-height: 1.3; margin: 0; color: #fafafa; }
+.ss-alert-sub { font-size: 11.5px; color: #a1a1aa; margin: 2px 0 9px; line-height: 1.4; }
 
 .ss-alert-media {
   position: relative;
@@ -78,7 +78,7 @@
   overflow: hidden;
   background: #050607;
   aspect-ratio: 16 / 9;
-  border: 1px solid #21252b;
+  border: 1px solid #2a2a31;
 }
 .ss-alert-media:empty { display: none; }
 .ss-alert-snap, .ss-alert-video { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -91,15 +91,15 @@
   padding: 3px 7px;
   border-radius: 5px;
   background: rgba(13, 15, 18, 0.9);
-  border: 1px solid #2c323a;
-  color: #c6ccd4;
+  border: 1px solid #32323a;
+  color: #d4d4d8;
 }
 .ss-alert-media-missing { position: static; margin: 8px; display: inline-block; }
 
 .ss-alert-why {
   font-size: 11px;
   line-height: 1.45;
-  color: #838b96;
+  color: #8b8b94;
   margin-top: 8px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -111,9 +111,9 @@
 .ss-alert-action {
   flex: 1;
   min-height: 32px;
-  border: 1px solid #2e343c;
-  background: #1a1e23;
-  color: #d5d9de;
+  border: 1px solid #3a3a44;
+  background: #202024;
+  color: #e4e4e7;
   border-radius: 6px;
   padding: 6px 8px;
   font-size: 12px;
@@ -122,16 +122,16 @@
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
-.ss-alert-action:hover { background: #21262c; border-color: #3a414a; color: #fff; }
+.ss-alert-action:hover { background: #28282e; border-color: #4a4a55; color: #fff; }
 .ss-alert-action:disabled { opacity: 0.42; cursor: default; }
-.ss-alert-action.primary { background: #e6e8eb; border-color: #e6e8eb; color: #0d0f12; font-weight: 600; flex: 1.1; }
-.ss-alert-action.primary:hover { background: #ffffff; border-color: #ffffff; color: #0a0b0d; }
-.ss-alert-action.good { background: rgba(86, 169, 132, 0.09); border-color: rgba(86, 169, 132, 0.28); color: #a9d6c2; }
-.ss-alert-action.good:hover { background: rgba(86, 169, 132, 0.15); color: #cde9dd; border-color: rgba(86, 169, 132, 0.4); }
-.ss-alert-action.ghost { background: transparent; border-color: #262b32; color: #b6bcc5; }
-.ss-alert-action.ghost:hover { background: #1a1e23; color: #fff; }
+.ss-alert-action.primary { background: #fafafa; border-color: #fafafa; color: #09090b; font-weight: 600; flex: 1.1; }
+.ss-alert-action.primary:hover { background: #ffffff; border-color: #ffffff; color: #000; }
+.ss-alert-action.good { background: rgba(62, 207, 142, 0.12); border-color: rgba(62, 207, 142, 0.36); color: #86efac; }
+.ss-alert-action.good:hover { background: rgba(62, 207, 142, 0.19); color: #bbf7d0; border-color: rgba(62, 207, 142, 0.5); }
+.ss-alert-action.ghost { background: transparent; border-color: #32323a; color: #d4d4d8; }
+.ss-alert-action.ghost:hover { background: #202024; color: #fff; }
 
-.ss-alert-error { margin-top: 7px; font-size: 11.5px; color: #dea3a3; padding: 6px 8px; border-radius: 5px; background: rgba(200, 90, 90, 0.07); border: 1px solid rgba(200, 90, 90, 0.26); }
+.ss-alert-error { margin-top: 7px; font-size: 11.5px; color: #fca5a5; padding: 6px 8px; border-radius: 5px; background: rgba(248, 113, 113, 0.09); border: 1px solid rgba(248, 113, 113, 0.3); }
 
 @media (max-width: 640px) {
   .ss-alert-center { right: 8px; left: 8px; bottom: 8px; width: auto; }
