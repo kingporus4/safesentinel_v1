@@ -1,204 +1,137 @@
-/* Safe Sentinel — non-blocking alert micro-popups (calm, premium glass cards). */
+/* Safe Sentinel — non-blocking alert micro-popups.
+   Compact, solid panels with quiet severity cues. */
 .ss-alert-center {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  right: 16px;
+  bottom: 16px;
   z-index: 9500;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: min(366px, calc(100vw - 28px));
+  gap: 10px;
+  width: min(352px, calc(100vw - 24px));
   pointer-events: none;
 }
 
 .ss-alert-card {
   position: relative;
   pointer-events: auto;
-  background: linear-gradient(180deg, rgba(22, 33, 48, 0.94) 0%, rgba(10, 16, 24, 0.96) 100%);
-  backdrop-filter: blur(18px) saturate(150%);
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-radius: 18px;
-  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.62), 0 2px 8px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  padding: 14px 14px 13px;
-  color: #e8eef5;
+  background: #15181c;
+  border: 1px solid #2e343c;
+  border-radius: 10px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.62), 0 1px 2px rgba(0, 0, 0, 0.5);
+  padding: 12px 12px 11px;
+  color: #e8eaed;
   opacity: 0;
-  transform: translateY(16px) scale(0.97);
-  transition: opacity 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
-  overflow: hidden;
+  transform: translateY(10px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
 }
-.ss-alert-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 116px;
-  background: radial-gradient(320px 120px at 12% 0%, rgba(251, 191, 36, 0.10), transparent 70%);
-  pointer-events: none;
-}
-.ss-alert-card.severity-high::before { background: radial-gradient(320px 120px at 12% 0%, rgba(251, 146, 60, 0.12), transparent 70%); }
-.ss-alert-card.severity-critical::before { background: radial-gradient(320px 120px at 12% 0%, rgba(244, 63, 94, 0.15), transparent 70%); }
-.ss-alert-card.severity-low::before { background: radial-gradient(320px 120px at 12% 0%, rgba(125, 211, 252, 0.10), transparent 70%); }
+.ss-alert-card.show { opacity: 1; transform: translateY(0); }
 
-.ss-alert-card.show {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-
-.ss-alert-card.severity-low { border-top: 2px solid #38bdf8; }
-.ss-alert-card.severity-medium { border-top: 2px solid #fbbf24; }
-.ss-alert-card.severity-high { border-top: 2px solid #fb923c; }
-.ss-alert-card.severity-critical { border-top: 2px solid #f43f5e; }
-
-.ss-alert-card > * { position: relative; }
+.ss-alert-card.severity-low { border-left: 2px solid #5a7896; }
+.ss-alert-card.severity-medium { border-left: 2px solid #8a7850; }
+.ss-alert-card.severity-high { border-left: 2px solid #9c7554; }
+.ss-alert-card.severity-critical { border-left: 2px solid #a85f5f; }
 
 .ss-alert-close {
   position: absolute;
-  top: 9px;
-  right: 9px;
-  width: 26px;
-  height: 26px;
+  top: 7px;
+  right: 7px;
+  width: 24px;
+  height: 24px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 5px;
   background: transparent;
-  color: #8a9bb0;
-  font-size: 18px;
+  color: #7d8590;
+  font-size: 17px;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition: background 0.12s ease, color 0.12s ease;
 }
-.ss-alert-close:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.ss-alert-close:hover { background: #1f242a; color: #fff; }
 
-.ss-alert-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-right: 26px;
-  margin-bottom: 7px;
-}
-
+.ss-alert-top { display: flex; align-items: center; gap: 8px; padding-right: 24px; margin-bottom: 6px; }
 .ss-alert-severity {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 10px;
-  font-weight: 700;
+  gap: 5px;
+  font-size: 9.5px;
+  font-weight: 600;
   letter-spacing: 0.1em;
-  padding: 3px 8px;
+  padding: 1px 7px;
   border-radius: 99px;
-  background: rgba(251, 191, 36, 0.11);
-  color: #fde68a;
-  border: 1px solid rgba(251, 191, 36, 0.3);
+  background: rgba(195, 155, 85, 0.08);
+  color: #d0b681;
+  border: 1px solid rgba(195, 155, 85, 0.24);
 }
-.ss-alert-severity::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.severity-high .ss-alert-severity { background: rgba(251, 146, 60, 0.12); color: #fdba74; border-color: rgba(251, 146, 60, 0.34); }
-.severity-critical .ss-alert-severity { background: rgba(244, 63, 94, 0.13); color: #fda4af; border-color: rgba(244, 63, 94, 0.38); }
-.severity-low .ss-alert-severity { background: rgba(125, 211, 252, 0.1); color: #bae6fd; border-color: rgba(125, 211, 252, 0.28); }
+.ss-alert-severity::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.severity-high .ss-alert-severity { background: rgba(200, 140, 90, 0.08); color: #cfab8a; border-color: rgba(200, 140, 90, 0.26); }
+.severity-critical .ss-alert-severity { background: rgba(200, 90, 90, 0.09); color: #d99a9a; border-color: rgba(200, 90, 90, 0.3); }
+.severity-low .ss-alert-severity { background: rgba(111, 156, 200, 0.07); color: #9dbbd7; border-color: rgba(111, 156, 200, 0.22); }
+.ss-alert-time { font-size: 11px; color: #6f7782; font-variant-numeric: tabular-nums; }
 
-.ss-alert-time { font-size: 11.5px; color: #8093a9; font-variant-numeric: tabular-nums; }
-
-.ss-alert-title {
-  font-size: 15.5px;
-  font-weight: 660;
-  letter-spacing: -0.012em;
-  line-height: 1.28;
-  margin: 1px 0;
-  color: #f8fafc;
-}
-
-.ss-alert-sub {
-  font-size: 12px;
-  color: #93a4b8;
-  margin: 3px 0 10px;
-  line-height: 1.4;
-}
+.ss-alert-title { font-size: 14px; font-weight: 600; letter-spacing: -0.008em; line-height: 1.3; margin: 0; color: #f1f3f5; }
+.ss-alert-sub { font-size: 11.5px; color: #838b96; margin: 2px 0 9px; line-height: 1.4; }
 
 .ss-alert-media {
   position: relative;
-  border-radius: 12px;
+  border-radius: 6px;
   overflow: hidden;
-  background: #04070b;
+  background: #050607;
   aspect-ratio: 16 / 9;
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+  border: 1px solid #21252b;
 }
 .ss-alert-media:empty { display: none; }
-.ss-alert-snap,
-.ss-alert-video {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.ss-alert-video { object-fit: contain; background: #020508; }
-.ss-alert-pending,
-.ss-alert-media-missing {
+.ss-alert-snap, .ss-alert-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ss-alert-video { object-fit: contain; background: #030405; }
+.ss-alert-pending, .ss-alert-media-missing {
   position: absolute;
-  left: 9px;
-  bottom: 9px;
-  font-size: 11px;
-  padding: 4px 9px;
-  border-radius: 8px;
-  background: rgba(6, 10, 15, 0.82);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  color: #d7e5f4;
-  backdrop-filter: blur(8px);
+  left: 7px;
+  bottom: 7px;
+  font-size: 10.5px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(13, 15, 18, 0.9);
+  border: 1px solid #2c323a;
+  color: #c6ccd4;
 }
-.ss-alert-media-missing { position: static; margin: 10px; display: inline-block; }
+.ss-alert-media-missing { position: static; margin: 8px; display: inline-block; }
 
 .ss-alert-why {
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1.45;
-  color: #8fa2b6;
-  margin-top: 9px;
+  color: #838b96;
+  margin-top: 8px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.ss-alert-actions {
-  display: flex;
-  gap: 7px;
-  margin-top: 11px;
-}
-
+.ss-alert-actions { display: flex; gap: 6px; margin-top: 10px; }
 .ss-alert-action {
   flex: 1;
-  min-height: 34px;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  background: rgba(255, 255, 255, 0.04);
-  color: #e2e8f0;
-  border-radius: 10px;
-  padding: 7px 9px;
+  min-height: 32px;
+  border: 1px solid #2e343c;
+  background: #1a1e23;
+  color: #d5d9de;
+  border-radius: 6px;
+  padding: 6px 8px;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease, color 0.14s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
-.ss-alert-action:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(148, 163, 184, 0.32); color: #fff; }
-.ss-alert-action:active { transform: translateY(1px); }
-.ss-alert-action:disabled { opacity: 0.45; cursor: default; }
-.ss-alert-action.primary {
-  background: linear-gradient(180deg, #4fe0b0 0%, #2fcf9b 100%);
-  border-color: rgba(52, 211, 153, 0.85);
-  color: #04241a;
-  box-shadow: 0 8px 18px rgba(16, 185, 129, 0.2);
-  flex: 1.15;
-}
-.ss-alert-action.primary:hover { background: linear-gradient(180deg, #6ee7b7 0%, #34d399 100%); color: #021a12; }
-.ss-alert-action.good { background: rgba(52, 211, 153, 0.1); border-color: rgba(52, 211, 153, 0.3); color: #a7f3d0; }
-.ss-alert-action.good:hover { background: rgba(52, 211, 153, 0.18); color: #d1fae5; }
-.ss-alert-action.ghost { background: transparent; }
+.ss-alert-action:hover { background: #21262c; border-color: #3a414a; color: #fff; }
+.ss-alert-action:disabled { opacity: 0.42; cursor: default; }
+.ss-alert-action.primary { background: #e6e8eb; border-color: #e6e8eb; color: #0d0f12; font-weight: 600; flex: 1.1; }
+.ss-alert-action.primary:hover { background: #ffffff; border-color: #ffffff; color: #0a0b0d; }
+.ss-alert-action.good { background: rgba(86, 169, 132, 0.09); border-color: rgba(86, 169, 132, 0.28); color: #a9d6c2; }
+.ss-alert-action.good:hover { background: rgba(86, 169, 132, 0.15); color: #cde9dd; border-color: rgba(86, 169, 132, 0.4); }
+.ss-alert-action.ghost { background: transparent; border-color: #262b32; color: #b6bcc5; }
+.ss-alert-action.ghost:hover { background: #1a1e23; color: #fff; }
 
-.ss-alert-error {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #fecdd3;
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: rgba(244, 63, 94, 0.08);
-  border: 1px solid rgba(244, 63, 94, 0.28);
-}
+.ss-alert-error { margin-top: 7px; font-size: 11.5px; color: #dea3a3; padding: 6px 8px; border-radius: 5px; background: rgba(200, 90, 90, 0.07); border: 1px solid rgba(200, 90, 90, 0.26); }
 
 @media (max-width: 640px) {
   .ss-alert-center { right: 8px; left: 8px; bottom: 8px; width: auto; }
