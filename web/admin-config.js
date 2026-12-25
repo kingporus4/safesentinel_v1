@@ -10,6 +10,8 @@
 
   function $id(id) { return document.getElementById(id); }
 
+  function esc(value) { return SS.esc(value); }
+
   function round3(value) {
     return Math.round(Math.max(0, Math.min(1, value)) * 1000) / 1000;
   }

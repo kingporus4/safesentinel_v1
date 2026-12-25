@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Safe Sentinel - Live Overview</title>
+  <meta name="color-scheme" content="dark">
+  <title>Safe Sentinel — Live Overview</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/alert-center.css">
   <link rel="stylesheet" href="/live.css">
@@ -11,7 +12,7 @@
 <body data-live-page="1">
   <header class="live-header">
     <div class="live-brand">
-      <span class="brand-dot"></span>
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3 5 6v5.2c0 4.3 2.9 7.5 7 9.8 4.1-2.3 7-5.5 7-9.8V6l-7-3Z" fill="currentColor" opacity=".16"/><path d="M12 3 5 6v5.2c0 4.3 2.9 7.5 7 9.8 4.1-2.3 7-5.5 7-9.8V6l-7-3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <div>
         <div class="live-brand-name">Safe Sentinel</div>
         <div id="live-site-name" class="live-brand-sub">Live Overview</div>
@@ -19,13 +20,13 @@
     </div>
     <div id="live-status-pill" class="live-status-pill good">
       <span class="live-status-dot"></span>
-      <span id="live-status-text">Connecting...</span>
+      <span id="live-status-text">Connecting…</span>
     </div>
     <div class="live-header-actions">
       <span id="live-clock" class="live-clock"></span>
       <button id="live-sound" type="button" class="btn small ghost">Sound: On</button>
       <a id="live-guard-link" class="btn small ghost" href="/guard">Guard mode</a>
-      <a id="live-admin-link" class="btn small ghost hidden" href="/">Admin console</a>
+      <a id="live-admin-link" class="btn small ghost hidden" href="/">Console</a>
       <button id="live-logout" type="button" class="btn small ghost">Sign out</button>
     </div>
   </header>
@@ -39,7 +40,7 @@
           <span id="live-camera-meta" class="muted small"></span>
         </div>
         <div id="live-cameras" class="live-cameras-grid">
-          <div class="live-empty">Loading cameras...</div>
+          <div class="live-empty">Loading cameras…</div>
         </div>
       </section>
       <aside class="live-side">

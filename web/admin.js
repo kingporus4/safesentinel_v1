@@ -8,23 +8,58 @@
   var ROLE_RANK = { viewer: 0, operator: 1, admin: 2 };
 
   var PAGES = [
-    { id: 'dashboard', title: 'Dashboard', min: 'viewer', group: 'Monitor', render: renderDashboard },
-    { id: 'live', title: 'Live Overview', min: 'viewer', group: 'Monitor', action: function () { window.location.href = '/live'; } },
-    { id: 'cameras', title: 'Cameras', min: 'viewer', group: 'Monitor', render: renderCamerasMonitor },
-    { id: 'preview', title: 'Live Preview', min: 'viewer', group: 'Monitor', render: renderPreview },
-    { id: 'events', title: 'Events', min: 'viewer', group: 'Monitor', render: renderEvents },
-    { id: 'baseline', title: 'Baseline', min: 'viewer', group: 'Monitor', render: renderBaseline },
-    { id: 'setup', title: 'Guided Setup', min: 'admin', group: 'Configuration', render: function (el) { return window.SSWizard ? window.SSWizard.render(el) : null; } },
-    { id: 'zones', title: 'Zones, Masks & Rules', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderZonesPage(el); } },
-    { id: 'config-cameras', title: 'Cameras & Streams', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderConfigCameras(el); } },
-    { id: 'schedules', title: 'Schedules', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderSchedulesPage(el); } },
-    { id: 'channels', title: 'Alert Channels & Outbox', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderChannelsPage(el); } },
-    { id: 'raw', title: 'Advanced JSON', min: 'admin', group: 'Configuration', render: function (el) { return window.SSConfig.renderRawConfigPage(el); } },
-    { id: 'guard-link', title: 'Open Guard Mode (new tab)', min: 'admin', group: 'Configuration', action: function () { window.open('/guard', '_blank'); } },
-    { id: 'users', title: 'Users', min: 'admin', group: 'System', render: renderUsers },
-    { id: 'system', title: 'System & Backup', min: 'admin', group: 'System', render: renderSystem },
-    { id: 'about', title: 'Version & Licenses', min: 'viewer', group: 'System', render: renderAbout }
+    { id: 'live', title: 'Live Overview', min: 'viewer', group: 'Live & alerts', action: function () { window.location.href = '/live'; } },
+    { id: 'events', title: 'Alerts & events', min: 'viewer', group: 'Live & alerts', render: renderEvents },
+    { id: 'dashboard', title: 'Console overview', min: 'viewer', group: 'Live & alerts', render: renderDashboard },
+    { id: 'cameras', title: 'Cameras & health', min: 'viewer', group: 'Live & alerts', render: renderCamerasMonitor },
+    { id: 'preview', title: 'Live preview', min: 'viewer', group: 'Live & alerts', render: renderPreview },
+    { id: 'baseline', title: 'Baseline learning', min: 'viewer', group: 'Live & alerts', render: renderBaseline },
+    { id: 'setup', title: 'Guided setup', min: 'admin', group: 'Technical console', render: function (el) { return window.SSWizard ? window.SSWizard.render(el) : null; } },
+    { id: 'zones', title: 'Zones, masks & rules', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderZonesPage(el); } },
+    { id: 'config-cameras', title: 'Cameras & streams', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderConfigCameras(el); } },
+    { id: 'schedules', title: 'Schedules', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderSchedulesPage(el); } },
+    { id: 'channels', title: 'Alert channels', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderChannelsPage(el); } },
+    { id: 'raw', title: 'Advanced JSON', min: 'admin', group: 'Technical console', render: function (el) { return window.SSConfig.renderRawConfigPage(el); } },
+    { id: 'users', title: 'Users & roles', min: 'admin', group: 'System', render: renderUsers },
+    { id: 'system', title: 'System & backup', min: 'admin', group: 'System', render: renderSystem },
+    { id: 'about', title: 'Version & licenses', min: 'viewer', group: 'System', render: renderAbout }
   ];
+
+  var PAGE_SUBTITLES = {
+    live: 'The simple, calm view of your cameras and alerts',
+    events: 'Every detected moment with snapshot, clip and operator status',
+    dashboard: 'Health, activity and storage at a glance',
+    cameras: 'Stream status, previews and connection diagnostics',
+    preview: 'Pull a fresh frame from any camera',
+    baseline: 'What “normal” looks like for each camera and zone',
+    setup: 'Add a camera and a watch in five simple steps',
+    zones: 'Draw detection areas and decide what matters when',
+    'config-cameras': 'Streams, privacy masks, models and retention',
+    schedules: 'When your site is watched and when alerts are armed',
+    channels: 'Where notifications go and what is waiting to send',
+    raw: 'Review or edit the full site configuration as JSON',
+    users: 'Accounts, roles and access',
+    system: 'Service health, maintenance, backup and restore',
+    about: 'Released version, bundled components and licenses'
+  };
+
+  var NAV_ICONS = {
+    live: '<rect x="3" y="5" width="18" height="13" rx="2.5"/><path d="m9.5 9.5 4.5 2.5-4.5 2.5v-5Z" fill="currentColor" stroke="none"/>',
+    events: '<path d="M12 4a6 6 0 0 0-6 6v3.5L4.5 16h15L18 13.5V10a6 6 0 0 0-6-6Z"/><path d="M10 19a2 2 0 0 0 4 0"/>',
+    dashboard: '<rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/>',
+    cameras: '<path d="M4 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><path d="m16 10.5 4.2-2.6v8.2L16 13.5"/>',
+    preview: '<circle cx="12" cy="12" r="3"/><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/>',
+    baseline: '<path d="M3 17.5 8 11l3.5 3.5L15 8l6 9.5"/><path d="M3 20.5h18"/>',
+    setup: '<path d="M5 4v4M3 6h4M14 4l.9 2.1L17 7l-2.1.9L14 10l-.9-2.1L11 7l2.1-.9L14 4Z"/><path d="m4 20 9.5-9.5a2.2 2.2 0 0 1 3 3L7 23" transform="translate(0 -2)"/>',
+    zones: '<path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3"/><path d="m8 12 3 3 5-6"/>',
+    'config-cameras': '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/><circle cx="9.5" cy="12" r="2.2"/>',
+    schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    channels: '<path d="m4 11 15-6-4 14-3.5-5.5L4 11Z"/><path d="m11.5 13.5 3-3"/>',
+    raw: '<path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>',
+    users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.2 2.7-5.5 6-5.5s6 2.3 6 5.5"/><path d="M16 4.7a3.2 3.2 0 0 1 0 6.5M17.5 14.8c2.1.6 3.5 2.4 3.5 5.2"/>',
+    system: '<path d="M12 3.5 4.5 6.7v5c0 4.1 3 7.1 7.5 9.1 4.5-2 7.5-5 7.5-9.1v-5L12 3.5Z"/><path d="M12 9v3.5M12 15.5v.2"/>',
+    about: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.8v.2"/>'
+  };
 
   var state = {
     me: null,
@@ -178,6 +213,8 @@
       if (login.user.role === 'operator') { window.location.href = '/guard'; return; }
       if (login.user.role === 'admin') { window.location.hash = '#setup'; }
       await enterApp(await api('GET', '/api/auth/me'));
+      var role = login.user && login.user.role;
+      if (role === 'admin' || role === 'viewer') { window.location.href = '/live'; }
     } catch (err) {
       showFormError('setup-error', err.message || 'Setup failed');
     }
@@ -191,8 +228,8 @@
     try {
       var login = await api('POST', '/api/auth/login', { username: username, password: password }, { noCsrf: true });
       if (login.user && login.user.role === 'operator') { window.location.href = '/guard'; return; }
-      var me = await api('GET', '/api/auth/me');
-      await enterApp(me);
+      await enterApp(await api('GET', '/api/auth/me'));
+      window.location.href = '/live';
     } catch (err) {
       showFormError('login-error', err.message || 'Sign in failed');
     }
@@ -219,8 +256,12 @@
     state.csrf = me.csrf_token || '';
     $('auth-screen').classList.add('hidden');
     $('app').classList.remove('hidden');
-    $('user-badge').innerHTML = '<strong>' + esc(me.user.username) + '</strong> • ' + esc(me.user.role);
+    var username = (me.user && me.user.username) || '?';
+    var role = (me.user && me.user.role) || '';
+    $('user-badge').innerHTML = '<span class="user-avatar" aria-hidden="true">' + esc(username.slice(0, 1)) + '</span>' +
+      '<span class="user-meta"><strong>' + esc(username) + '</strong><span class="user-role">' + esc(role) + '</span></span>';
     $('site-title').textContent = me.site_name || '';
+    $('site-title').classList.toggle('hidden', !me.site_name);
     renderNav();
     updateTopbarVersion();
     var initial = (window.location.hash || '').replace(/^#\/?/, '');
@@ -249,7 +290,8 @@
         lastGroup = page.group;
         html += '<div class="nav-section">' + esc(page.group) + '</div>';
       }
-      html += '<button type="button" class="nav-item" data-page="' + page.id + '">' + esc(page.title) + '</button>';
+      var icon = NAV_ICONS[page.id] ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' + NAV_ICONS[page.id] + '</svg>' : '';
+      html += '<button type="button" class="nav-item" data-page="' + page.id + '">' + icon + '<span>' + esc(page.title) + '</span></button>';
     });
     nav.innerHTML = html;
     nav.querySelectorAll('[data-page]').forEach(function (button) {
@@ -274,6 +316,9 @@
     state.activePage = pageId;
     if (opts.hash !== false) { try { history.replaceState(null, '', '#' + pageId); } catch (err) { /* ignore */ } }
     $('page-title').textContent = page.title;
+    var subtitle = $('page-subtitle');
+    if (subtitle) { subtitle.textContent = PAGE_SUBTITLES[pageId] || ''; }
+    document.title = page.title + ' · Safe Sentinel';
     document.querySelectorAll('.nav-item').forEach(function (item) {
       item.classList.toggle('active', item.dataset.page === pageId);
     });
@@ -806,7 +851,8 @@
       '<label>To <input id="ev-to" type="date" value="' + esc(f.to || '') + '"></label>' +
       '<div class="span-all btn-row"><button type="button" class="btn primary small" id="ev-search">Search</button><button type="button" class="btn small ghost" id="ev-clear">Clear</button></div>' +
       '</div></div>' +
-      '<div class="grid two" style="align-items:start"><div class="card" id="ev-list"><span class="muted">Loading…</span></div><div class="card" id="ev-detail"><span class="muted">Select an event to see details and evidence.</span></div></div>';
+      '<div class="card" id="ev-list"><span class="muted">Loading…</span></div>' +
+      '<div class="card hidden" id="ev-detail"><span class="muted">Select an event to see details and evidence.</span></div>';
 
     async function loadList() {
       var params = new URLSearchParams();
@@ -822,7 +868,7 @@
         var html = '<h2>Events <span class="muted small">' + result.total + ' total</span></h2><div class="table-wrap"><table><thead><tr><th>Time</th><th>Camera</th><th>Rule</th><th>Severity</th><th>Verdict</th><th>State</th></tr></thead><tbody>';
         result.events.forEach(function (event) {
           var selected = state.events.selectedId === event.event_id;
-          html += '<tr class="clickable" data-event="' + esc(event.event_id) + '"' + (selected ? ' style="background:#17293b"' : '') + '>' +
+          html += '<tr class="clickable' + (selected ? ' selected-row' : '') + '" data-event="' + esc(event.event_id) + '">' +
             '<td class="small nowrap">' + esc(fmtTime(event.started_at_utc)) + '</td>' +
             '<td>' + esc(event.camera_name || event.camera_id) + '</td>' +
             '<td>' + esc(event.rule_name || event.rule_id) + '</td>' +
@@ -838,6 +884,10 @@
             state.events.selectedId = row.dataset.event;
             loadList();
             loadDetail(row.dataset.event);
+            setTimeout(function () {
+              var detail = $('ev-detail');
+              if (detail && !detail.classList.contains('hidden')) { detail.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+            }, 160);
           });
         });
       } catch (err) {
@@ -849,6 +899,7 @@
       var detailEl = $('ev-detail');
       try {
         var event = await api('GET', '/api/events/' + encodeURIComponent(eventId));
+        detailEl.classList.remove('hidden');
         var evidence = event.evidence || {};
         var verification = event.verification || null;
         var verificationState = verification && verification.state ? verification.state : 'unverified';

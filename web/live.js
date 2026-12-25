@@ -194,7 +194,7 @@
       state.cameraKey = key;
       clear(grid);
       if (cameras.length === 0) {
-        grid.appendChild(el('div', 'live-empty', 'No cameras configured yet. Open the Admin console to add your first camera.'));
+        grid.appendChild(el('div', 'live-empty', 'No cameras configured yet. Open the Console to add your first camera.'));
         return;
       }
       cameras.forEach(function (camera) { grid.appendChild(makeCameraTile(camera)); });
